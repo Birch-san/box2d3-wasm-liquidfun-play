@@ -23,7 +23,13 @@ const SIMD_PROBE = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 
 
 type Factory = (options?: Record<string, unknown>) => Promise<Box2D>;
 
-export async function loadBox2D(request: FlavourRequest, threads: number): Promise<LoadedBox2D> {
+const DELUXE_START_TIMEOUT_MS = 12000;
+
+export async function loadBox2D(
+  request: FlavourRequest,
+  threads: number,
+  onStatus?: (message: string) => void,
+): Promise<LoadedBox2D> {
   const simd = WebAssembly.validate(SIMD_PROBE);
   const isolated = globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer !== 'undefined';
   let flavour: Flavour;
@@ -41,15 +47,39 @@ export async function loadBox2D(request: FlavourRequest, threads: number): Promi
     flavour = 'deluxe';
     reason = 'SIMD + cross-origin isolated';
   }
-  const url = new URL(`vendor/box2d3-wasm/entry-${flavour}.mjs`, document.baseURI).href;
-  const module = (await import(/* @vite-ignore */ url)) as { default: Factory };
-  const options: Record<string, unknown> = {};
+  const instantiate = async (which: Flavour): Promise<Box2D> => {
+    const url = new URL(`vendor/box2d3-wasm/entry-${which}.mjs`, document.baseURI).href;
+    const module = (await import(/* @vite-ignore */ url)) as { default: Factory };
+    const options: Record<string, unknown> = {};
+    if (which === 'deluxe') {
+      // the pthread pool must be big enough for the task system's workers; 0 keeps the pool empty
+      options['pthreadCount'] = Math.max(0, threads);
+    }
+    return module.default(options);
+  };
+
+  let box2d: Box2D;
   if (flavour === 'deluxe') {
-    // the pthread pool must be big enough for the task system's workers; 0 keeps the pool empty
-    options['pthreadCount'] = Math.max(0, threads);
+    // The threaded build can fail or hang while starting (shared memory or worker threads refused,
+    // seen on iOS Safari after a few reloads): give it a deadline, then use the compat build.
+    let timer = 0;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = window.setTimeout(() => reject(new Error('timed out starting worker threads')), DELUXE_START_TIMEOUT_MS);
+    });
+    try {
+      box2d = await Promise.race([instantiate('deluxe'), deadline]);
+    } catch (e) {
+      console.warn('threaded build failed to start, falling back to compat', e);
+      onStatus?.('threads unavailable, loading the single-threaded build…');
+      flavour = 'compat';
+      reason = `threaded build failed to start (${e instanceof Error ? e.message : String(e)})`;
+      box2d = await instantiate('compat');
+    } finally {
+      clearTimeout(timer);
+    }
   } else {
-    threads = 0;
+    box2d = await instantiate('compat');
   }
-  const box2d = await module.default(options);
+  if (flavour === 'compat') threads = 0;
   return { box2d, flavour, threads, simd, isolated, reason };
 }

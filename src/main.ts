@@ -3,6 +3,10 @@ import { loadBox2D } from './physics/box2d';
 import { Game } from './game';
 import { loadImage } from './render/gl';
 import { clock } from './math';
+import { blockPageZoom } from './pageZoom';
+
+// before anything loads: the loading screen must not be zoomable either
+blockPageZoom();
 
 const status = document.getElementById('loading-text')!;
 const say = (s: string) => { status.textContent = s; };
@@ -41,21 +45,29 @@ async function ensureIsolation(): Promise<void> {
   }
 }
 
+// surface failures on the loading screen: there is no console on a phone
+window.addEventListener('error', (e) => { if (!loaded) say(`Something went wrong:\n${e.message}`); });
+window.addEventListener('unhandledrejection', (e) => {
+  if (!loaded) say(`Something went wrong:\n${e.reason instanceof Error ? e.reason.message : String(e.reason)}`);
+});
+let loaded = false;
+
 async function main(): Promise<void> {
   await ensureIsolation();
   const settings = loadSettings();
   say('loading Box2D…');
-  const [loaded, orange, tomato] = await Promise.all([
-    loadBox2D(settings.flavour, settings.threads),
+  const [box2d, orange, tomato] = await Promise.all([
+    loadBox2D(settings.flavour, settings.threads, say),
     loadImage(new URL('assets/orange.png', document.baseURI).href),
     loadImage(new URL('assets/tomato.png', document.baseURI).href),
   ]);
   say('building planets…');
   const canvas = document.getElementById('game') as HTMLCanvasElement;
-  const game = new Game(loaded, settings, canvas, { orange, tomato }, document.getElementById('hud')!);
+  const game = new Game(box2d, settings, canvas, { orange, tomato }, document.getElementById('hud')!);
   // handles for debugging / automated checks from the console
   Object.assign(globalThis, { game, clock });
   game.start();
+  loaded = true;
   document.getElementById('loading')!.classList.add('done');
 }
 

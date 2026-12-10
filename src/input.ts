@@ -84,7 +84,6 @@ export class Input {
       this.wheel += Math.sign(e.deltaY);
       e.preventDefault();
     }, { passive: false });
-    blockPageZoom();
   }
 
   private key(e: KeyboardEvent, down: boolean): void {
@@ -155,36 +154,4 @@ export class Input {
     if (this.repel || (this.attract && this.shift)) return -1;
     return this.attract ? 1 : 0;
   }
-}
-
-/**
- * iOS Safari ignores `user-scalable=no`, so a double-tap or pinch zooms the page, and it restores
- * that zoom on reload. Block the gestures, and undo a zoom that is already in effect.
- */
-function blockPageZoom(): void {
-  const stop = (e: Event): void => { e.preventDefault(); };
-  const opts = { passive: false } as const;
-  // WebKit-only pinch events
-  document.addEventListener('gesturestart', stop, opts);
-  document.addEventListener('gesturechange', stop, opts);
-  document.addEventListener('gestureend', stop, opts);
-  document.addEventListener('dblclick', stop, opts);
-  // a second finger anywhere outside the canvas would otherwise start a pinch
-  document.addEventListener('touchmove', (e) => { if (e.touches.length > 1) e.preventDefault(); }, opts);
-
-  const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
-  const vv = window.visualViewport;
-  if (!viewport || !vv) return;
-  const base = viewport.content;
-  let pending = false;
-  const reset = (): void => {
-    if (vv.scale <= 1.01 || pending) return;
-    pending = true;
-    // re-applying the viewport with a pinned scale makes Safari snap back to 1
-    viewport.content = 'width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no';
-    setTimeout(() => { viewport.content = base; pending = false; }, 300);
-  };
-  vv.addEventListener('resize', reset);
-  window.addEventListener('pageshow', reset);
-  reset();
 }
