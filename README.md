@@ -1,4 +1,6 @@
-# Witch of the Wobbly Planets
+# Mizuha's Teacup Cosmos ☆ A Tiny Planet Survey
+
+**水羽の宙の箱庭**
 
 A little side-on planetoid platformer sandbox that shows off the particle system (LiquidFun for
 Box2D v3) in [box2d3-wasm](https://github.com/Birch-san/box2d3-wasm): a magical girl hops between a
