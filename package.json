@@ -1,0 +1,24 @@
+{
+  "name": "box2d3-wasm-liquidfun-play",
+  "private": true,
+  "version": "0.1.0",
+  "description": "A planetoid platformer sandbox showing off particles (LiquidFun for Box2D v3) in box2d3-wasm",
+  "type": "module",
+  "scripts": {
+    "vendor": "node scripts/copy-box2d.mjs",
+    "predev": "npm run vendor",
+    "dev": "vite",
+    "prebuild": "npm run vendor",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "trace": "node tools/trace-outline.mjs"
+  },
+  "dependencies": {
+    "box2d3-wasm": "file:../box2d3-wasm/box2d3-wasm"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}

@@ -1,0 +1,469 @@
+// Variable gravity. World gravity is zero; every particle and dynamic body gets g(position) from the
+// level's field sources before each physics step.
+//
+// Sources are stored in one flat Float64Array (no objects in the hot loop). The field direction comes
+// from idealised smooth shapes, never from the bumpy collision outlines, so "up" is smooth:
+// - a circle (the planet body), optionally unioned with a capsule (a protrusion such as the tomato's
+//   stalk) through a polynomial smooth-min of the two distance fields, so the direction blends
+//   smoothly at the junction and you can walk up the stalk, over its tip and down the other side;
+// - full strength in a shell up to `inner` metres above the idealised surface, then a smoothstep fade
+//   to zero at `outer`;
+// - an "Escher" source adds a tangential (swirl) component, which is non-conservative: going round
+//   the planet gains energy, which is what drives the perpetual waterfall.
+//
+// Several sources are combined by *dominance*: weights w = falloff * exp(-height / tau), so the field
+// of the planet you are closest to (by height above its surface) wins, with a smooth hand-over a few
+// tenths of a metre wide where two planets come close. Standing on one planet you never feel the
+// next one; jumping across the hand-over line (at a launch point) gets you captured by the other.
+//
+// The per-particle pass also implements the analytic ocean for particle water (neutral buoyancy near
+// the ocean surface) and for jellies (they float), the surf that washes waves up the beach, the
+// witch's magic attractor at the mouse, and accumulates per-jelly moments and per-planet particle
+// counts, all in one tight loop over the zero-copy position/velocity/colour views.
+
+import { clock } from '../math';
+import { MAT_GOO, MAT_JELLY0, MAT_JELLY_COUNT, MAT_SAND, isWaterLike } from './materials';
+
+// layout of one source in the flat array
+const CX = 0, CY = 1, R = 2, AX = 3, AY = 4, BX = 5, BY = 6, CR = 7, SMOOTH = 8, G0 = 9, INNER = 10, OUTER = 11,
+  SWIRL = 12, DRAG = 13, OCEAN = 14, SURF_AMP = 15, SURF_ANGLE = 16, SURF_HALF = 17, SURF_PERIOD = 18, REACH2 = 19;
+const STRIDE = 20;
+const MAX_SOURCES = 16;
+/** dominance length scale (m): how sharply the nearest planet takes over */
+const TAU = 0.6;
+
+export interface SourceDef {
+  x: number;
+  y: number;
+  /** surface radius of the idealised circle */
+  radius: number;
+  /** optional capsule (protrusion) unioned with the circle: segment a-b and radius */
+  capsule?: { ax: number; ay: number; bx: number; by: number; radius: number; smooth: number };
+  /** surface gravity, m/s^2 */
+  g: number;
+  /** full strength up to this height above the surface */
+  inner: number;
+  /** zero beyond this height above the surface */
+  outer: number;
+  /** tangential acceleration (counter-clockwise positive), scaled by the same falloff */
+  swirl?: number;
+  /** linear drag (1/s) for particles inside this field */
+  drag?: number;
+  /** analytic ocean surface radius (0: none) */
+  ocean?: number;
+  /** surf: tangential push amplitude (m/s^2), sector centre angle, sector half width, period (s) */
+  surfAmp?: number;
+  surfAngle?: number;
+  surfHalf?: number;
+  surfPeriod?: number;
+}
+
+export interface Attractor {
+  x: number;
+  y: number;
+  /** +1 attract, -1 repel, 0 off */
+  mode: number;
+  radius: number;
+  strength: number;
+}
+
+export class GravityField {
+  readonly data = new Float64Array(MAX_SOURCES * STRIDE);
+  count = 0;
+  /** time used by the surf oscillation */
+  time = 0;
+
+  /** input of sample() and nearest(): the position (a register, so no double arguments get boxed) */
+  readonly at = new Float64Array(2);
+  // outputs of sample()
+  gx = 0;
+  gy = 0;
+  /** index of the dominant source at the last sample, -1 if none */
+  dominant = -1;
+  /** outputs of nearest(): unit direction towards the nearest planet surface, and its height */
+  readonly near = new Float64Array(3);
+
+  // per-source evaluation registers: outward normal x, y, height, falloff
+  private readonly ev = new Float64Array(4);
+
+  /** swimming probe (x, y, radius^2), set before the particle pass; outputs: water particles near it */
+  readonly probe = new Float64Array(3);
+  probeCount = 0;
+  probeVx = 0;
+  probeVy = 0;
+
+  // outputs of the particle pass
+  readonly sourceCounts = new Int32Array(MAX_SOURCES);
+  readonly jellySums = new Float64Array(MAX_JELLY_SUMS);
+  particlePassMs = 0;
+
+  add(def: SourceDef): number {
+    if (this.count >= MAX_SOURCES) throw new Error('too many gravity sources');
+    const o = this.count * STRIDE;
+    const d = this.data;
+    d[o + CX] = def.x;
+    d[o + CY] = def.y;
+    d[o + R] = def.radius;
+    const c = def.capsule;
+    d[o + AX] = c ? c.ax : def.x;
+    d[o + AY] = c ? c.ay : def.y;
+    d[o + BX] = c ? c.bx : def.x;
+    d[o + BY] = c ? c.by : def.y;
+    d[o + CR] = c ? c.radius : 0;
+    d[o + SMOOTH] = c ? c.smooth : 1;
+    d[o + G0] = def.g;
+    d[o + INNER] = def.inner;
+    d[o + OUTER] = def.outer;
+    d[o + SWIRL] = def.swirl ?? 0;
+    d[o + DRAG] = def.drag ?? 0;
+    d[o + OCEAN] = def.ocean ?? 0;
+    d[o + SURF_AMP] = def.surfAmp ?? 0;
+    d[o + SURF_ANGLE] = def.surfAngle ?? 0;
+    d[o + SURF_HALF] = def.surfHalf ?? 0;
+    d[o + SURF_PERIOD] = def.surfPeriod ?? 1;
+    let reach = def.radius + def.outer;
+    if (c) {
+      reach = Math.max(reach, Math.hypot(c.ax - def.x, c.ay - def.y) + c.radius + def.outer + c.smooth,
+        Math.hypot(c.bx - def.x, c.by - def.y) + c.radius + def.outer + c.smooth);
+    }
+    d[o + REACH2] = reach * reach;
+    return this.count++;
+  }
+
+  /**
+   * Distance field of source o at (at[0], at[1]): ev = outward unit normal, height above the
+   * idealised surface, falloff. Returns false when out of range. No arguments boxed, no allocation.
+   */
+  private evaluate(o: number): boolean {
+    const d = this.data, ev = this.ev;
+    const x = this.at[0], y = this.at[1];
+    const dx = x - d[o + CX], dy = y - d[o + CY];
+    const r2 = dx * dx + dy * dy;
+    if (r2 > d[o + REACH2]) return false;
+    const r = Math.sqrt(r2);
+    let h = r - d[o + R];
+    let nx = r > 1e-6 ? dx / r : 0, ny = r > 1e-6 ? dy / r : 1;
+    const cr = d[o + CR];
+    if (cr > 0) {
+      const ax = d[o + AX], ay = d[o + AY];
+      const ex = d[o + BX] - ax, ey = d[o + BY] - ay;
+      let t = ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey);
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const qx = x - ax - ex * t, qy = y - ay - ey * t;
+      const ql = Math.sqrt(qx * qx + qy * qy);
+      const h2 = ql - cr;
+      // polynomial smooth minimum of the two distances, normals blended with the same weight
+      const k = d[o + SMOOTH];
+      let m = 0.5 + 0.5 * (h2 - h) / k;
+      m = m < 0 ? 0 : m > 1 ? 1 : m;
+      const n2x = ql > 1e-6 ? qx / ql : nx, n2y = ql > 1e-6 ? qy / ql : ny;
+      h = h2 * (1 - m) + h * m - k * m * (1 - m);
+      nx = n2x * (1 - m) + nx * m;
+      ny = n2y * (1 - m) + ny * m;
+      const nl = Math.sqrt(nx * nx + ny * ny);
+      if (nl > 1e-6) {
+        nx /= nl;
+        ny /= nl;
+      }
+    }
+    const outer = d[o + OUTER];
+    if (h >= outer) return false;
+    const inner = d[o + INNER];
+    let f = 1;
+    if (h > inner) {
+      const s = (h - inner) / (outer - inner);
+      f = 1 - s * s * (3 - 2 * s);
+    }
+    if (r < 1) f *= r;
+    ev[0] = nx;
+    ev[1] = ny;
+    ev[2] = h;
+    ev[3] = f;
+    return true;
+  }
+
+  /** evaluates the field at (at[0], at[1]) into gx, gy (and dominant). Allocation free. */
+  sample(): void {
+    const d = this.data, ev = this.ev;
+    let gx = 0, gy = 0, wsum = 0, best = 0;
+    this.dominant = -1;
+    for (let s = 0, o = 0; s < this.count; s++, o += STRIDE) {
+      if (!this.evaluate(o)) continue;
+      const nx = ev[0], ny = ev[1], h = ev[2], f = ev[3];
+      const w = f * Math.exp(-(h > -3 ? h : -3) / TAU);
+      const g = d[o + G0] * f, sw = d[o + SWIRL] * f;
+      gx += w * (-nx * g - ny * sw);
+      gy += w * (-ny * g + nx * sw);
+      wsum += w;
+      if (w > best) {
+        best = w;
+        this.dominant = s;
+      }
+    }
+    if (wsum > 0) {
+      gx /= wsum;
+      gy /= wsum;
+    }
+    const x = this.at[0], y = this.at[1];
+    const r2 = x * x + y * y;
+    if (r2 > GALACTIC_INNER * GALACTIC_INNER) {
+      const r = Math.sqrt(r2);
+      let t = (r - GALACTIC_INNER) / (GALACTIC_OUTER - GALACTIC_INNER);
+      t = t > 1 ? 1 : t;
+      const g = GALACTIC_G * t * t * (3 - 2 * t) / r;
+      gx -= x * g;
+      gy -= y * g;
+    }
+    this.gx = gx;
+    this.gy = gy;
+  }
+
+  /**
+   * Direction towards the nearest planet surface from (at[0], at[1]), ignoring field ranges (used by
+   * the ground pound to get back from orbit): near = (dx, dy, height).
+   */
+  nearest(): void {
+    const d = this.data;
+    const x = this.at[0], y = this.at[1];
+    let best = Infinity;
+    this.near[0] = 0;
+    this.near[1] = -1;
+    for (let s = 0, o = 0; s < this.count; s++, o += STRIDE) {
+      const dx = x - d[o + CX], dy = y - d[o + CY];
+      const r = Math.sqrt(dx * dx + dy * dy);
+      const h = r - d[o + R];
+      if (h < best && r > 1e-6) {
+        best = h;
+        this.near[0] = -dx / r;
+        this.near[1] = -dy / r;
+        this.near[2] = h;
+      }
+    }
+  }
+
+  /**
+   * One pass over all particles: v += g(p) dt (plus ocean, surf, drag and the mouse attractor).
+   * `positions`, `velocities` (mutable) and `colors` must be fresh views from this step.
+   */
+  applyToParticles(positions: Float32Array, velocities: Float32Array, colors: Uint8Array, count: number,
+    mouse: Attractor): void {
+    const dt = clock[1];
+    const t0 = performance.now();
+    const d = this.data, ev = this.ev, at = this.at;
+    const n = this.count;
+    const counts = this.sourceCounts;
+    counts.fill(0);
+    const jelly = this.jellySums;
+    jelly.fill(0);
+    const time = this.time;
+    const mMode = mouse.mode, mx = mouse.x, my = mouse.y, mR = mouse.radius, mR2 = mR * mR, mS = mouse.strength;
+    const px0 = this.probe[0], py0 = this.probe[1], pr2 = this.probe[2];
+    let pc = 0, pvx = 0, pvy = 0;
+
+    for (let i = 0; i < count; i++) {
+      const i2 = i + i;
+      const x = positions[i2], y = positions[i2 + 1];
+      at[0] = x;
+      at[1] = y;
+      let vx = velocities[i2], vy = velocities[i2 + 1];
+      const mat = colors[(i << 2) + 3];
+      const waterLike = isWaterLike(mat);
+      const isJelly = mat >= MAT_JELLY0 && mat < MAT_JELLY0 + MAT_JELLY_COUNT;
+      let gx = 0, gy = 0, drag = 0, wsum = 0;
+      // the dominance weights only matter where two fields overlap: the first contribution is kept
+      // unweighted (h1, f1) and only weighted (one exp) when a second source shows up
+      let contributions = 0, h1 = 0, f1 = 0;
+
+      for (let s = 0, o = 0; s < n; s++, o += STRIDE) {
+        // cheap bounding-circle rejection inline, before the (non-trivial) distance field
+        const bx = x - d[o + CX], by = y - d[o + CY];
+        if (bx * bx + by * by > d[o + REACH2]) continue;
+        if (!this.evaluate(o)) continue;
+        counts[s]++;
+        const nx = ev[0], ny = ev[1], h = ev[2], f = ev[3];
+        let g = d[o + G0] * f;
+        let tx = 0, ty = 0;
+        const ocean = d[o + OCEAN];
+        if (ocean > 0) {
+          const dist = h + d[o + R];
+          if (waterLike) {
+            if (dist < ocean + 0.5) {
+              // neutrally buoyant at the analytic ocean surface: a soft spring towards it
+              let k = (dist - ocean) * 2.0;
+              k = k > 1 ? 1 : k < -1 ? -1 : k;
+              g = d[o + G0] * k;
+              drag += 1.2;
+              const surf = d[o + SURF_AMP];
+              if (surf !== 0) {
+                // waves: a periodic push towards the beach inside a sector of the ocean
+                let a = Math.atan2(ny, nx) - d[o + SURF_ANGLE];
+                a = a > Math.PI ? a - 2 * Math.PI : a < -Math.PI ? a + 2 * Math.PI : a;
+                const half = d[o + SURF_HALF];
+                if (a > -half && a < half) {
+                  const w = 1 - (a / half) * (a / half);
+                  const ph = Math.sin(6.283185307 * time / d[o + SURF_PERIOD]);
+                  const push = surf * w * (ph > 0 ? ph * ph : -0.15 * ph * ph);
+                  tx -= ny * push;
+                  ty += nx * push;
+                }
+              }
+            }
+          } else if (isJelly) {
+            // jellies float about 65% submerged: submerged particles get an upward acceleration
+            // (the same travelling waves as the ocean shader make them bob)
+            const theta = Math.atan2(ny, nx);
+            WAVE[0] = theta * ocean;
+            WAVE[1] = time;
+            oceanWaves();
+            const surface = ocean + WAVE[2];
+            const depth = surface - dist;
+            if (depth > 0) {
+              const sub = depth > 0.25 ? 1 : depth * 4;
+              g -= d[o + G0] * 1.55 * sub;
+              drag += 0.9 * sub;
+              // a weak drift back towards the beach so they are not lost at sea
+              let a = theta - d[o + SURF_ANGLE] + d[o + SURF_HALF];
+              a = a > Math.PI ? a - 2 * Math.PI : a < -Math.PI ? a + 2 * Math.PI : a;
+              const drift = a > 0.15 ? -0.35 : a < -0.15 ? 0.35 : 0;
+              tx -= ny * drift;
+              ty += nx * drift;
+            }
+          } else if (mat === MAT_SAND && dist < ocean) {
+            g *= 0.5;
+            drag += 2.0;
+          }
+        }
+        const sw = d[o + SWIRL] * f;
+        const cx = -nx * g - ny * sw + tx, cy = -ny * g + nx * sw + ty;
+        drag += d[o + DRAG] * f;
+        if (contributions === 0) {
+          gx = cx;
+          gy = cy;
+          h1 = h;
+          f1 = f;
+          contributions = 1;
+          continue;
+        }
+        if (contributions === 1) {
+          const w1 = f1 * Math.exp(-(h1 > -3 ? h1 : -3) / TAU);
+          gx *= w1;
+          gy *= w1;
+          wsum = w1;
+          contributions = 2;
+        }
+        const w = f * Math.exp(-(h > -3 ? h : -3) / TAU);
+        gx += w * cx;
+        gy += w * cy;
+        wsum += w;
+      }
+      if (contributions > 1 && wsum > 0) {
+        gx /= wsum;
+        gy /= wsum;
+      }
+
+      const r2 = x * x + y * y;
+      if (r2 > GALACTIC_INNER * GALACTIC_INNER) {
+        const r = Math.sqrt(r2);
+        let t = (r - GALACTIC_INNER) / (GALACTIC_OUTER - GALACTIC_INNER);
+        t = t > 1 ? 1 : t;
+        const g = GALACTIC_G * t * t * (3 - 2 * t) / r;
+        gx -= x * g;
+        gy -= y * g;
+      }
+
+      if (mMode !== 0) {
+        const dx = mx - x, dy = my - y;
+        const dist2 = dx * dx + dy * dy;
+        if (dist2 < mR2 && dist2 > 1e-6) {
+          const dist = Math.sqrt(dist2);
+          const w = 1 - dist / mR;
+          // capped for jellies so the magic stretches them without shredding the shape
+          const cap = isJelly ? 0.45 : 1;
+          if (mMode > 0) {
+            // attract and calm down, so the water gathers into a wobbling orb
+            const a = mS * cap * (0.35 + w) / dist;
+            gx += dx * a;
+            gy += dy * a;
+            drag += 4 * w;
+          } else {
+            const a = -mS * cap * 1.4 * w / dist;
+            gx += dx * a;
+            gy += dy * a;
+          }
+        }
+      }
+
+      vx += gx * dt;
+      vy += gy * dt;
+      if (drag > 0) {
+        const k = 1 - drag * dt;
+        const kk = k > 0 ? k : 0;
+        vx *= kk;
+        vy *= kk;
+      }
+      velocities[i2] = vx;
+      velocities[i2 + 1] = vy;
+
+      if (mat >= MAT_GOO) {
+        const dx = x - px0, dy = y - py0;
+        if (dx * dx + dy * dy < pr2) {
+          pc++;
+          pvx += vx;
+          pvy += vy;
+        }
+      }
+      if (isJelly) {
+        const j = (mat - MAT_JELLY0) * JELLY_STRIDE;
+        jelly[j] += x;
+        jelly[j + 1] += y;
+        jelly[j + 2] += 1;
+        jelly[j + 3] += vx;
+        jelly[j + 4] += vy;
+        jelly[j + 5] += x * x;
+        jelly[j + 6] += y * y;
+        jelly[j + 7] += x * y;
+      }
+    }
+    this.probeCount = pc;
+    this.probeVx = pc > 0 ? pvx / pc : 0;
+    this.probeVy = pc > 0 ? pvy / pc : 0;
+    this.particlePassMs = performance.now() - t0;
+  }
+
+  /** a short radial impulse on particles around a point (the ground pound splash) */
+  splash(positions: Float32Array, velocities: Float32Array, count: number, x: number, y: number, radius: number, speed: number): void {
+    const r2 = radius * radius;
+    for (let i = 0; i < count; i++) {
+      const dx = positions[2 * i] - x, dy = positions[2 * i + 1] - y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > r2 || d2 < 1e-6) continue;
+      const d = Math.sqrt(d2);
+      const k = speed * (1 - d / radius) / d;
+      velocities[2 * i] += dx * k;
+      velocities[2 * i + 1] += dy * k;
+    }
+  }
+}
+
+/** per jelly: sum x, sum y, count, sum vx, sum vy, sum xx, sum yy, sum xy */
+export const JELLY_STRIDE = 8;
+const MAX_JELLY_SUMS = MAT_JELLY_COUNT * JELLY_STRIDE;
+
+/**
+ * The analytic ocean's surface displacement; keep in sync with waves() in OCEAN_FS.
+ * Arguments and result go through WAVE (s, t -> h): a function V8 does not inline would box doubles
+ * passed to it and returned from it.
+ */
+export const WAVE = new Float64Array(3);
+export function oceanWaves(): void {
+  const s = WAVE[0], t = WAVE[1];
+  let h = 0.16 * (1 - Math.abs(Math.sin(0.55 * s - 1.1 * t))) - 0.08;
+  h += 0.07 * Math.sin(1.3 * s + 1.7 * t + 1.0);
+  h += 0.035 * Math.sin(2.9 * s - 2.3 * t + 2.0);
+  h += 0.015 * Math.sin(6.1 * s + 3.1 * t);
+  WAVE[2] = h;
+}
+
+const GALACTIC_INNER = 58;
+const GALACTIC_OUTER = 80;
+const GALACTIC_G = 3;

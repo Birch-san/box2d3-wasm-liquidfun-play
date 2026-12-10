@@ -1,0 +1,203 @@
+// Minimal DOM HUD: controls hint, stats (toggle), settings, warps, resets. Text updates at most 4x/s.
+import type { Game } from './game';
+import { loadSettings, reloadWith, saveSettings, type Quality } from './config';
+import { WARPS } from './level/level';
+
+declare global {
+  interface Performance {
+    memory?: { usedJSHeapSize: number; totalJSHeapSize: number };
+  }
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parent?: HTMLElement, text?: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  parent?.appendChild(e);
+  return e;
+}
+
+export class Hud {
+  private readonly stats: HTMLPreElement;
+  private readonly settingsPanel: HTMLDivElement;
+  private readonly toast: HTMLDivElement;
+  private readonly touch: HTMLDivElement;
+  private statsVisible: boolean;
+  private acc = 0;
+  private lastFrames = 0;
+  private lastSteps = 0;
+  private fps = 0;
+  private sps = 0;
+  private lastHeap = 0;
+  private heapRate = 0;
+  private toastTimer = 0;
+
+  constructor(root: HTMLElement, private readonly game: Game) {
+    const s = game.settings;
+    const hint = el('div', 'hud hint', root);
+    hint.innerHTML =
+      '<b>A/D</b> or <b>←/→</b> walk · <b>Space</b> jump · <b>S</b>/<b>↓</b> ground pound · jump on a springboard to fly to another planet (hold jump to steer)<br>' +
+      '<b>Hold mouse</b>: attract water (magic) · <b>right / shift</b>: repel · <b>F</b>: conjure water · ' +
+      '<b>E</b>: dam lever · <b>R</b>: refill dam · <b>wheel</b>: zoom · <b>H</b>: stats · <b>G</b>: collision + gravity overlay';
+    const note = el('div', 'hud note', root);
+    note.textContent = 'Splashy water, sand, honey and jellies are particles (LiquidFun for Box2D v3); ' +
+      'the sea around the beach planet is analytic buoyancy (b2Shape_ApplyBuoyancy).';
+
+    const bar = el('div', 'hud bar', root);
+    for (const w of WARPS) {
+      const b = el('button', '', bar, w.label);
+      b.title = `Visit ${w.label}`;
+      b.addEventListener('click', () => game.warp(w.name, w.angle));
+    }
+    const dam = el('button', '', bar, 'Open/close dam');
+    dam.addEventListener('click', () => game.toggleDam());
+    const refill = el('button', '', bar, 'Refill dam');
+    refill.addEventListener('click', () => game.resetDam());
+    const reset = el('button', '', bar, 'Reset all');
+    reset.addEventListener('click', () => location.reload());
+    const statsBtn = el('button', '', bar, 'Stats');
+    statsBtn.addEventListener('click', () => this.toggleStats());
+    const gear = el('button', '', bar, 'Settings');
+    gear.addEventListener('click', () => this.settingsPanel.classList.toggle('open'));
+
+    this.stats = el('pre', 'hud stats', root);
+    this.statsVisible = s.stats;
+    this.stats.style.display = this.statsVisible ? '' : 'none';
+    game.renderer.timers.enabled = this.statsVisible;
+
+    this.settingsPanel = el('div', 'hud settings', root);
+    const row = (label: string, input: HTMLElement) => {
+      const r = el('label', '', this.settingsPanel);
+      el('span', '', r, label);
+      r.appendChild(input);
+    };
+    const select = (options: [string, string][], value: string, onChange: (v: string) => void) => {
+      const sel = el('select', '');
+      for (const [v, t] of options) {
+        const o = el('option', '', sel, t);
+        o.value = v;
+      }
+      sel.value = value;
+      sel.addEventListener('change', () => onChange(sel.value));
+      return sel;
+    };
+    row('Frame rate cap', select([['30', '30 fps'], ['60', '60 fps'], ['90', '90 fps'], ['120', '120 fps'], ['0', 'display rate']],
+      String(s.fpsCap), (v) => {
+        s.fpsCap = Number(v);
+        game.loop.capHz = s.fpsCap;
+        saveSettings(s);
+      }));
+    row('Physics rate', select([['30', '30 Hz'], ['60', '60 Hz'], ['120', '120 Hz']], String(s.physicsHz), (v) => {
+      s.physicsHz = Number(v);
+      saveSettings(s);
+      reloadWith(s);
+    }));
+    row('Quality (particles)', select([['low', 'low'], ['medium', 'medium'], ['high', 'high'], ['ultra', 'ultra']], s.quality, (v) => {
+      s.quality = v as Quality;
+      reloadWith(s);
+    }));
+    const cores = navigator.hardwareConcurrency || 4;
+    const threadOptions: [string, string][] = [['0', 'off (single thread)']];
+    for (const n of [1, 2, 3, 4, 6, 8, 12, 16]) if (n <= Math.max(2, cores)) threadOptions.push([String(n), `${n} workers`]);
+    if (!threadOptions.some(([v]) => v === String(s.threads))) threadOptions.push([String(s.threads), `${s.threads} workers`]);
+    row('Threads (reload)', select(threadOptions, String(s.threads), (v) => {
+      s.threads = Number(v);
+      reloadWith(s);
+    }));
+    row('Build', select([['auto', 'auto'], ['deluxe', 'deluxe (SIMD+threads)'], ['compat', 'compat']], s.flavour, (v) => {
+      s.flavour = v as typeof s.flavour;
+      reloadWith(s);
+    }));
+    row('Camera turn speed', select([['0.6', 'slow'], ['0.8', 'gentle'], ['1', 'default'], ['1.3', 'quick']], String(s.camTurn), (v) => {
+      const k = Number(v) / s.camTurn;
+      s.camTurn = Number(v);
+      game.camera.angleOmega *= k;
+      game.camera.maxAngularSpeed *= k;
+      saveSettings(s);
+    }));
+    row('Character', select([['magical', 'magical girl'], ['witch', 'witch']], s.skin, (v) => {
+      s.skin = v as typeof s.skin;
+      game.witchAnim.skin = s.skin;
+      saveSettings(s);
+    }));
+    const dbg = el('input', '');
+    dbg.type = 'checkbox';
+    dbg.checked = s.debug;
+    dbg.addEventListener('change', () => {
+      s.debug = dbg.checked;
+      game.renderer.showDebug = s.debug;
+      saveSettings(s);
+    });
+    row('Collision + gravity overlay (G)', dbg);
+    const info = el('p', 'small', this.settingsPanel);
+    const L = game.loaded;
+    info.textContent = `Box2D build: ${L.flavour} (${L.reason}), ${L.threads ? `${L.threads} worker threads` : 'single threaded'}. ` +
+      `Cross-origin isolated: ${L.isolated ? 'yes' : 'no'}.`;
+    void loadSettings;
+
+    this.toast = el('div', 'hud toast', root);
+    this.touch = el('div', 'hud touch', root);
+    if (matchMedia('(pointer: coarse)').matches) this.touch.classList.add('show');
+  }
+
+  touchButtons(): [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement] {
+    const l = el('button', 'tl', this.touch, '◀');
+    const r = el('button', 'tr', this.touch, '▶');
+    const j = el('button', 'tj', this.touch, '⤒');
+    const m = el('button', 'tm', this.touch, '✦');
+    const p = el('button', 'tp', this.touch, '⤓');
+    return [l, r, j, m, p];
+  }
+
+  toggleStats(): void {
+    this.statsVisible = !this.statsVisible;
+    this.stats.style.display = this.statsVisible ? '' : 'none';
+    this.game.renderer.timers.enabled = this.statsVisible;
+  }
+
+  message(text: string): void {
+    this.toast.textContent = text;
+    this.toast.classList.add('show');
+    this.toastTimer = 4;
+  }
+
+  update(dt: number): void {
+    if (this.toastTimer > 0) {
+      this.toastTimer -= dt;
+      if (this.toastTimer <= 0) this.toast.classList.remove('show');
+    }
+    this.acc += dt;
+    if (this.acc < 0.25) return;
+    const g = this.game;
+    const span = this.acc;
+    this.acc = 0;
+    this.fps = (g.frames - this.lastFrames) / span;
+    this.lastFrames = g.frames;
+    const steps = g.physics.stats.steps;
+    this.sps = (steps - this.lastSteps) / span;
+    this.lastSteps = steps;
+    const mem = performance.memory;
+    if (mem) {
+      const used = mem.usedJSHeapSize;
+      if (this.lastHeap > 0 && used >= this.lastHeap) this.heapRate += ((used - this.lastHeap) / span - this.heapRate) * 0.3;
+      this.lastHeap = used;
+    }
+    if (!this.statsVisible) return;
+    const t = g.renderer.timers;
+    let gpu = 'GPU passes: n/a (no timer query extension)';
+    if (t.supported) {
+      gpu = 'GPU ms: ';
+      for (let i = 0; i < t.names.length; i++) gpu += `${t.names[i]} ${t.ms[i].toFixed(2)}  `;
+    }
+    const field = g.physics.field;
+    const loop = field.sourceCounts[g.level.escherSource];
+    this.stats.textContent =
+      `${this.fps.toFixed(0)} fps, ${this.sps.toFixed(0)} steps/s (${g.settings.physicsHz} Hz, cap ${g.settings.fpsCap || 'none'})\n` +
+      `physics step ${g.stepMsAvg.toFixed(2)} ms · gravity loop ${g.gravityMsAvg.toFixed(2)} ms · whole step ${g.particleMsAvg.toFixed(2)} ms\n` +
+      `render CPU ${g.frameMs.toFixed(2)} ms · ${g.particles.count} particles (max ${g.particles.maxCount}) · waterfall loop ${loop}\n` +
+      `${gpu}\n` +
+      `box2d ${g.loaded.flavour}, ${g.loaded.threads ? g.loaded.threads + ' workers' : '1 thread'} · particle iterations ${g.particles.iterationCount} · fluid ${g.renderer.floatTargets ? 'RGBA16F' : 'RGBA8'}\n` +
+      (mem ? `JS heap ${(mem.usedJSHeapSize / 1048576).toFixed(1)} MB, growth ~${(this.heapRate / 1024).toFixed(1)} KB/s (${(this.heapRate / Math.max(1, this.fps) / 1024).toFixed(2)} KB/frame)\n` : '') +
+      `wasm heap ${(g.loaded.box2d.HEAPU8.buffer.byteLength / 1048576).toFixed(0)} MB, growths since start ${g.heapGrowths} · dropped ${g.loop.droppedMs.toFixed(0)} ms`;
+  }
+}
