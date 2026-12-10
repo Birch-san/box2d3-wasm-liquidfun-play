@@ -9,11 +9,20 @@ html, body {
   user-select: none;
   -webkit-user-select: none;
 }
+/* touch-action is not inherited: without this, a double-tap or pinch on any HUD element zooms the
+   page on iOS Safari (which ignores user-scalable=no) and the zoom then sticks across reloads. */
+*, *::before, *::after {
+  touch-action: none;
+}
+.scrollable {
+  touch-action: pan-y;
+}
 #game {
   position: fixed;
   inset: 0;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   display: block;
   cursor: crosshair;
 }
