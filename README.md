@@ -127,7 +127,7 @@ dropped.
 shell above the surface, then a smoothstep fade. Multiple sources combine by dominance
 (`w = falloff · exp(-height / 0.6 m)`), so the nearest planet wins and launch points are where two
 planets come within a jump of each other. One tight loop per step over the zero-copy
-positions / mutable velocities / colours views applies `v += g(p) dt` to every particle, plus the
+positions / mutable velocities / colours buffers (in place in wasm memory) applies `v += g(p) dt` to every particle, plus the
 analytic ocean for particle water and jellies, the surf, drag, the mouse magic, the swimming probe
 and the per-jelly moments. About 0.45 ms per step for ~19k particles (single threaded JS, measured
 in Chromium on an M3 Pro). Bodies get `F = m g(centre)` per awake dynamic body per step.
@@ -144,24 +144,37 @@ weak/ambiguous gravity holds the angle.
   them, so hot APIs take their double arguments from typed-array "registers" (`SpriteBatch.q`,
   `GravityField.at`, `clock`, `Sparkles.a`, …), springs store their state in a `Float64Array`, and
   WebGL uniforms use the `…fv` forms with scratch arrays;
-- embind setters box doubles too and `b2Vec2.Set()` returns a new handle, so the argument vectors,
-  the pogo joint definition, the particle definition and ray-cast results are written/read directly
-  in wasm memory through a `Float32Array` (`src/physics/wasmMemory.ts`), using the embind handle's
-  pointer; each layout is verified once at startup against the normal getters/setters and falls back
-  to them if it does not match;
-- body transforms are not read with `b2Body_GetPosition/GetRotation` (a garbage handle each): the
-  world is drawn once per step into box2d3-wasm's C++ `DebugDrawCommandBuffer` (no JS callbacks) with
-  every shape's `customColor` encoding its body index, and the transforms are parsed from the command
-  records in wasm memory;
+- box2d3-wasm's zero-garbage helpers (its README, *Zero-garbage hot paths*) replace every embind call
+  that would allocate (`src/physics/wasmMemory.ts` keeps long-lived `Float64Array`/`Float32Array`/
+  `Uint8Array` views over the wasm heap, rebuilt only if `b2Heap_GetPageCount()` changes):
+  - forces, impulses, velocities, transforms, the ground ray cast, the ground point velocity, buoyancy,
+    jelly hops and particle emission use the `…From` variants: their numbers are written into an
+    argument block in wasm memory (`Physics.r`) and the call passes only ids, integers and booleans.
+    A double passed as an argument would be a new heap number in code V8 has not optimized, which per
+    step code often is not (the `…XY` forms are only garbage free in optimized, inlined code);
+  - results come back through the module's scratch block (`…Into`): the ray hit, the point velocity,
+    the pogo joint's state and the new pogo joint id (copied into one reused id object with `| 0`);
+  - the pogo joint is rebuilt every step with `b2CreatePogoJointFrom` (frames, normal, spring and warm
+    starting values from memory; the definition only holds the bodies);
+  - body transforms, velocities and awake flags come from a `BodyStateBuffer` holding every non-static
+    body: one `UpdateMoved(worldId)` per step (only the bodies in the step's move events), plus
+    `UpdateSlot` after moving, enabling or disabling a body by hand;
+  - particle buffers are read in place: `b2ParticleSystem_GetBufferOffsets` once after the step and
+    after creating particles gives the byte offsets, the gravity pass indexes the heap views with them
+    and the renderer uploads with `bufferSubData(target, 0, heapView, offset, length)`;
+  - Box2D's profile timers are off (`b2World_EnableProfiling`) while the stats are hidden; the
+    physics time is measured with one `performance.now()` around `b2World_Step`. With the stats shown
+    the HUD also prints `b2World_GetProfile`;
 - the wasm heap is pre-grown at startup (a 96 MB malloc/free) and the particle system is created with
   its final `maxCount`, so nothing grows the heap during play (the stats show the growth count).
 
 Measured with Chromium's sampling heap profiler (including objects already collected) in steady
-state: **~3.4 KB of JS garbage per frame**, dominated by the library: ~1.3 KB from
-`b2World_Step` itself (`_emscripten_get_now` → `performance.now()` heap numbers for Box2D's profile
-timers), ~0.8 KB of embind class handles (the ray-cast result, the character's velocity, the pogo
-joint id), ~0.4 KB of typed-array view wrappers (particle views are re-fetched after every step), and
-small amounts of embind double arguments.
+state: **~0.4–0.5 KB of JS garbage per frame** (four 20–40 s samples after the 14 s warm-up: 418,
+419, 516 and, in a run whose code had not settled yet, 1062 B/frame), down from ~3.5–4.1 KB before
+the helpers. What is left is mostly the game's own code in V8's baseline tiers (character rendering
+and camera updates, jelly events, `Math.random()` results, the effects), plus ~40–85 B/frame of
+`performance.now()` numbers that Emscripten's main thread wait reads while it waits for the workers
+in the threaded build (not Box2D's profile).
 
 **Threads**: the `deluxe` build runs Box2D (and the particle solver) on a `TaskSystem`; the default
 worker count is `min(4, hardwareConcurrency / 2)` (see *Measurements*), switchable in Settings or with
@@ -201,7 +214,8 @@ the whole browser sits at 0.2–0.4% CPU: the workers sleep between steps.
 - GPU, by eliminating passes (render + `readPixels` sync, at the waterfall): whole frame ~1.5 ms at
   1272×716 and ~2.8 ms at 2544×1432; the fluid pipeline (splat + blur + composite) is ~0.3 ms and
   ~1.1 ms of that respectively (composite ~0.6 ms, blur ~0.4 ms at the larger size).
-- JS garbage: ~3.7 KB per frame (heap sampling profiler), see *No GC* above for the breakdown.
+- JS garbage: ~0.4–0.5 KB per frame (heap sampling profiler; ~3.5–4.1 KB before box2d3-wasm's
+  zero-garbage helpers), see *No GC* above for the breakdown.
 - The perpetual waterfall keeps exactly 11000 particles in its loop over 3+ simulated minutes,
   flowing at ~2.1 m/s and turning the wheel at ~2 rad/s.
 
@@ -215,9 +229,8 @@ the whole browser sits at 0.2–0.4% CPU: the workers sleep between steps.
 - `b2_moverJoint` is not used (see `src/physics/character.ts`): it clamps its force per world axis,
   which cannot drive "along the tangent, normal free" under rotating gravity; the tangential drive is
   an equivalent force-limited impulse. The pogo joint is Box2D's.
-- `b2Shape_ApplyBuoyancy` uses the world gravity vector; with variable gravity the world gravity is
-  set to the local field just before each call (all bodies have gravityScale 0, so it has no other
-  effect).
+- Buoyancy uses `b2Shape_ApplyBuoyancyWithGravity` with the local field (the world gravity stays
+  zero; `b2Shape_ApplyBuoyancy` would use the world gravity).
 
 ## Tools
 

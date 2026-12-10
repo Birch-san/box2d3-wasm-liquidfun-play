@@ -2,13 +2,13 @@
 // jellies so they all interact. Different behaviour comes from per-particle flags; the material code
 // in the colour alpha byte (see materials.ts) drives gravity tweaks and rendering.
 //
-// Zero-copy views are re-fetched after every step and after creating particles (both invalidate
-// them). Each fetch returns a new small typed-array wrapper object over wasm memory: this is the
-// main unavoidable per-step allocation of the particle path (5 per step + 4 per frame).
-import type { b2ParticleDef, b2ParticleGroupId, b2ParticleSystemId, b2Vec2, b2ParticleColor } from 'box2d3-wasm';
+// The particle buffers are read in place: b2ParticleSystem_GetBufferOffsets reports their byte offsets
+// in wasm memory after every step and after creating particles (both can move them, and the step
+// re-sorts the particles), and the code indexes the long-lived heap views of Physics.mem with them, so
+// no typed array view object is created per step.
+import type { b2ParticleGroupId, b2ParticleSystemId } from 'box2d3-wasm';
 import type { Physics } from './physics';
 import { clock, rng } from '../math';
-import { handlePtr } from './wasmMemory';
 import type { Attractor } from './gravity';
 
 export interface Emitter {
@@ -49,18 +49,20 @@ export class Particles {
   readonly maxCount: number;
   readonly stride: number;
 
-  // views of the current state (refreshed after each step / creation)
-  positions: Float32Array = new Float32Array(0);
-  velocities: Float32Array = new Float32Array(0);
-  colors: Uint8Array = new Uint8Array(0);
-  weights: Float32Array = new Float32Array(0);
+  // where the current state is in wasm memory (refreshed after each step / creation): float32 indices
+  // into Physics.mem.f32 for positions, velocities and weights, a byte index into Physics.mem.u8 for
+  // the colours
+  positions = 0;
+  velocities = 0;
+  colors = 0;
+  weights = 0;
   count = 0;
 
   readonly emitters: Emitter[] = [];
-  private readonly def: b2ParticleDef;
-  private readonly defPos: b2Vec2;
-  private readonly defVel: b2Vec2;
-  private readonly defColor: b2ParticleColor;
+  /** int32 output block of b2ParticleSystem_GetBufferOffsets (malloc'ed once) */
+  private readonly offsets: number;
+  private readonly slot;
+  private readonly bufferFlag;
   private readonly random = rng(7);
   private burstX = 0;
   private burstY = 0;
@@ -96,27 +98,30 @@ export class Particles {
     this.maxCount = maxCount;
     this.stride = 0.75 * 2 * radius;
 
-    this.def = b2.b2DefaultParticleDef();
-    this.defPos = this.def.position;
-    this.defVel = this.def.velocity;
-    this.defColor = this.def.color;
-
-    // raw access to the particle def in wasm memory: flags (u32) | position | velocity | colour (4 bytes)
-    // | lifetime, verified once against the embind setters (see wasmMemory.ts)
-    this.iPos = handlePtr(this.defPos) >> 2;
-    const f = physics.mem.f32, u = physics.mem.u32, u8 = physics.mem.u8;
-    this.defPos.x = 1.5;
-    this.defVel.y = -2.5;
-    this.defColor.g = 77;
-    this.def.lifetime = 4.25;
-    this.def.flags = 0x1234;
-    const i = this.iPos;
-    this.rawDef = i > 0 && f[i] === 1.5 && f[i + 3] === -2.5 && u8[(i + 4) * 4 + 1] === 77 && f[i + 5] === 4.25 && u[i - 1] === 0x1234;
-    if (!this.rawDef) console.warn('particle def layout check failed: using the (allocating) embind setters');
+    this.slot = b2.b2ParticleBufferSlot;
+    this.bufferFlag = b2.b2ParticleBufferFlag;
+    this.offsets = b2._malloc(4 * this.slot.slotCount);
+    physics.mem.refresh();
   }
 
-  private readonly iPos: number;
-  private readonly rawDef: boolean;
+  /**
+   * b2ParticleSystem_GetBufferOffsets: the particle count and the offsets of the buffers, colours
+   * included (allocated on first use). With mutableVelocities the velocities are reported as
+   * b2ParticleSystem_GetMutableVelocities does (invalidating the cached group aggregates).
+   */
+  private readBuffers(mutableVelocities: boolean): void {
+    const F = this.bufferFlag;
+    const count = this.physics.b2.b2ParticleSystem_GetBufferOffsets(this.systemId, this.offsets,
+      mutableVelocities ? F.requestColors | F.mutableVelocities : F.requestColors);
+    const mem = this.physics.mem;
+    mem.refresh();
+    const i32 = mem.i32, o = this.offsets >> 2, S = this.slot;
+    this.count = count;
+    this.positions = i32[o + S.positions] >> 2;
+    this.velocities = i32[o + S.velocities] >> 2;
+    this.colors = i32[o + S.colors];
+    this.weights = i32[o + S.weights] >> 2;
+  }
 
   get iterationCount(): number {
     return this.physics.b2.b2ParticleSystem_GetIterationCount(this.systemId);
@@ -187,37 +192,17 @@ export class Particles {
 
   private emitOne(): boolean {
     const ea = this.ea;
-    const x = ea[0], y = ea[1], vx = ea[2], vy = ea[3], r = ea[4], g = ea[5], b = ea[6], material = ea[7];
-    const flags = ea[8], lifetime = ea[9];
-    const def = this.def;
-    if (this.rawDef) {
-      const mem = this.physics.mem;
-      const f = mem.f32, i = this.iPos;
-      mem.u32[i - 1] = flags;
-      f[i] = x;
-      f[i + 1] = y;
-      f[i + 2] = vx;
-      f[i + 3] = vy;
-      const c = (i + 4) * 4;
-      mem.u8[c] = r;
-      mem.u8[c + 1] = g;
-      mem.u8[c + 2] = b;
-      mem.u8[c + 3] = material;
-      f[i + 5] = lifetime;
-    } else {
-      const pos = this.defPos, vel = this.defVel, col = this.defColor;
-      pos.x = x;
-      pos.y = y;
-      vel.x = vx;
-      vel.y = vy;
-      col.r = r;
-      col.g = g;
-      col.b = b;
-      col.a = material;
-      def.flags = flags;
-      def.lifetime = lifetime;
-    }
-    const index = this.physics.b2.b2ParticleSystem_CreateParticle(this.systemId, def);
+    // b2ParticleSystem_CreateParticleFrom: x, y, vx, vy, flags, colour bytes r, g, b, a (the material
+    // code) as one little endian word, lifetime; through the argument block in wasm memory
+    const r = this.physics.r;
+    r[0] = ea[0];
+    r[1] = ea[1];
+    r[2] = ea[2];
+    r[3] = ea[3];
+    r[4] = ea[8];
+    r[5] = ((ea[4] & 255) | ((ea[5] & 255) << 8) | ((ea[6] & 255) << 16) | ((ea[7] & 255) << 24)) >>> 0;
+    r[6] = ea[9];
+    const index = this.physics.b2.b2ParticleSystem_CreateParticleFrom(this.systemId, this.physics.mem.args);
     if (index >= 0) this.createdTotal++;
     return index >= 0;
   }
@@ -276,27 +261,20 @@ export class Particles {
         if (this.emitOne()) count++;
       }
     }
-    // fresh views: the previous step (and any creation above) invalidated the old ones
-    this.count = count;
-    const positions = b2.b2ParticleSystem_GetPositions(id);
-    const velocities = b2.b2ParticleSystem_GetMutableVelocities(id);
-    const colors = b2.b2ParticleSystem_GetColors(id);
-    this.physics.field.applyToParticles(positions, velocities, colors, count, mouse);
+    // fresh offsets: the previous step (and any creation above) can have moved the buffers; the
+    // velocities are written by the gravity pass (mutable)
+    this.readBuffers(true);
+    const mem = this.physics.mem;
+    this.physics.field.applyToParticles(mem.f32, this.positions, this.velocities, mem.u8, this.colors, this.count, mouse);
     if (this.splashPending) {
       this.splashPending = false;
-      this.physics.field.splash(positions, velocities, count, this.splashX, this.splashY, 3, this.splashSpeed);
+      this.physics.field.splash(mem.f32, this.positions, this.velocities, this.count, this.splashX, this.splashY, 3, this.splashSpeed);
     }
   }
 
-  /** after the last step of a frame: views for rendering */
+  /** after the last step of a frame: buffer offsets for rendering */
   refreshViews(): void {
-    const b2 = this.physics.b2;
-    const id = this.systemId;
-    this.count = b2.b2ParticleSystem_GetParticleCount(id);
-    this.positions = b2.b2ParticleSystem_GetPositions(id);
-    this.velocities = b2.b2ParticleSystem_GetVelocities(id);
-    this.colors = b2.b2ParticleSystem_GetColors(id);
-    this.weights = b2.b2ParticleSystem_GetWeights(id);
+    this.readBuffers(false);
   }
 
   /** grid of points (stride apart) inside a polygon, as interleaved world coordinates */

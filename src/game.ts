@@ -1,6 +1,6 @@
 // Ties physics, level, character, camera, renderer and HUD together, and drives them from the
-// fixed-step frame loop. The step and render paths allocate nothing in steady state (apart from the
-// embind returns listed in README.md).
+// fixed-step frame loop. The step and render paths allocate (almost) nothing in steady state: the
+// physics calls go through box2d3-wasm's zero-garbage helpers (README.md, "No GC in the frame loop").
 import type { LoadedBox2D } from './physics/box2d';
 import type { TaskSystem } from 'box2d3-wasm';
 import { Physics } from './physics/physics';
@@ -75,7 +75,6 @@ export class Game {
     const dt = 1 / settings.physicsHz;
     this.particles = new Particles(this.physics, LEVEL.particleRadius, maxCount, dt);
     this.level = buildLevel(this.physics, this.particles, scale);
-    this.physics.movingKinematics.push(this.level.dam.gate);
 
     const spawn = this.level.planets[LEVEL.spawn.planet as PlanetName];
     const sr = spawn.surface(LEVEL.spawn.angle) + 1.2;
@@ -91,7 +90,8 @@ export class Game {
     // typed array view): allocate a large block and free it; the allocator keeps the memory
     const reserve = b2._malloc(96 * 1024 * 1024);
     if (reserve) b2._free(reserve);
-    this.lastHeapBytes = b2.HEAPU8.buffer.byteLength;
+    this.physics.mem.refresh();
+    this.lastHeapBytes = this.physics.mem.heapBytes();
 
     this.input = new Input(canvas);
     this.renderer = new Renderer(canvas, this.level, this.physics, this.particles, images, FLUID_SCALE[settings.quality], settings.maxDpr);
@@ -278,17 +278,20 @@ export class Game {
 
   resetDam(): void {
     const dam = this.level.dam;
-    const b2 = this.physics.b2;
+    const physics = this.physics;
+    const b2 = physics.b2;
     if (dam.group && b2.b2ParticleGroup_IsValid(dam.group)) b2.b2ParticleGroup_DestroyParticles(dam.group);
-    const p = this.physics.v1;
-    p.x = dam.closedX;
-    p.y = dam.closedY;
+    const r = physics.r;
+    r[0] = dam.closedX;
+    r[1] = dam.closedY;
     const rot = b2.b2MakeRot(dam.angle);
-    b2.b2Body_SetTransform(dam.gate.id, p, rot);
+    r[2] = rot.c;
+    r[3] = rot.s;
     rot.delete();
-    p.x = 0;
-    p.y = 0;
-    b2.b2Body_SetLinearVelocity(dam.gate.id, p);
+    physics.setTransform(dam.gate);
+    r[0] = 0;
+    r[1] = 0;
+    physics.setVelocity(dam.gate.id);
     dam.state = 0;
     dam.group = this.particles.createGroup(dam.fill, {
       flags: this.particles.flags.b2_waterParticle, color: [30, 110, 255], material: 255, canBeEmpty: true,
@@ -299,21 +302,20 @@ export class Game {
     const dt = clock[1];
     const dam = this.level.dam;
     if (dam.state !== 1 && dam.state !== 3) return;
-    const b2 = this.physics.b2;
     const duration = 0.9;
     dam.t += dt;
-    const v = this.physics.v1;
+    const r = this.physics.r;
     const speed = dam.travel / duration;
     const dir = dam.state === 1 ? 1 : -1;
     if (dam.t >= duration) {
-      v.x = 0;
-      v.y = 0;
+      r[0] = 0;
+      r[1] = 0;
       dam.state = dam.state === 1 ? 2 : 0;
     } else {
-      v.x = dam.upx * speed * dir;
-      v.y = dam.upy * speed * dir;
+      r[0] = dam.upx * speed * dir;
+      r[1] = dam.upy * speed * dir;
     }
-    b2.b2Body_SetLinearVelocity(dam.gate.id, v);
+    this.physics.setVelocity(dam.gate.id);
   }
 
   // ------------------------------------------------------------------ frame
@@ -353,7 +355,7 @@ export class Game {
     this.renderer.render(v, this.drawWorldBound, this.drawOverlayBound, this.ripples.data);
 
     // heap growth watch (should stay at 0 after the reservation)
-    const heap = this.loaded.box2d.HEAPU8.buffer.byteLength;
+    const heap = this.physics.mem.heapBytes();
     if (heap !== this.lastHeapBytes) {
       this.heapGrowths++;
       this.lastHeapBytes = heap;

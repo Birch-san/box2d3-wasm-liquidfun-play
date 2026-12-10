@@ -243,9 +243,11 @@ export class GravityField {
 
   /**
    * One pass over all particles: v += g(p) dt (plus ocean, surf, drag and the mouse attractor).
-   * `positions`, `velocities` (mutable) and `colors` must be fresh views from this step.
+   * The buffers are read in place in wasm memory: `f32` and `u8` are views over the whole heap,
+   * `positions` and `velocities` (mutable) float32 indices and `colors` the byte index of the buffers,
+   * fresh from this step (b2ParticleSystem_GetBufferOffsets).
    */
-  applyToParticles(positions: Float32Array, velocities: Float32Array, colors: Uint8Array, count: number,
+  applyToParticles(f32: Float32Array, positions: number, velocities: number, u8: Uint8Array, colors: number, count: number,
     mouse: Attractor): void {
     const dt = clock[1];
     const t0 = performance.now();
@@ -262,11 +264,12 @@ export class GravityField {
 
     for (let i = 0; i < count; i++) {
       const i2 = i + i;
-      const x = positions[i2], y = positions[i2 + 1];
+      const p2 = positions + i2, v2 = velocities + i2;
+      const x = f32[p2], y = f32[p2 + 1];
       at[0] = x;
       at[1] = y;
-      let vx = velocities[i2], vy = velocities[i2 + 1];
-      const mat = colors[(i << 2) + 3];
+      let vx = f32[v2], vy = f32[v2 + 1];
+      const mat = u8[colors + (i << 2) + 3];
       const waterLike = isWaterLike(mat);
       const isJelly = mat >= MAT_JELLY0 && mat < MAT_JELLY0 + MAT_JELLY_COUNT;
       let gx = 0, gy = 0, drag = 0, wsum = 0;
@@ -401,8 +404,8 @@ export class GravityField {
         vx *= kk;
         vy *= kk;
       }
-      velocities[i2] = vx;
-      velocities[i2 + 1] = vy;
+      f32[v2] = vx;
+      f32[v2 + 1] = vy;
 
       if (mat >= MAT_GOO) {
         const dx = x - px0, dy = y - py0;
@@ -430,17 +433,20 @@ export class GravityField {
     this.particlePassMs = performance.now() - t0;
   }
 
-  /** a short radial impulse on particles around a point (the ground pound splash) */
-  splash(positions: Float32Array, velocities: Float32Array, count: number, x: number, y: number, radius: number, speed: number): void {
+  /**
+   * a short radial impulse on particles around a point (the ground pound splash); buffers as in
+   * applyToParticles
+   */
+  splash(f32: Float32Array, positions: number, velocities: number, count: number, x: number, y: number, radius: number, speed: number): void {
     const r2 = radius * radius;
     for (let i = 0; i < count; i++) {
-      const dx = positions[2 * i] - x, dy = positions[2 * i + 1] - y;
+      const dx = f32[positions + 2 * i] - x, dy = f32[positions + 2 * i + 1] - y;
       const d2 = dx * dx + dy * dy;
       if (d2 > r2 || d2 < 1e-6) continue;
       const d = Math.sqrt(d2);
       const k = speed * (1 - d / radius) / d;
-      velocities[2 * i] += dx * k;
-      velocities[2 * i + 1] += dy * k;
+      f32[velocities + 2 * i] += dx * k;
+      f32[velocities + 2 * i + 1] += dy * k;
     }
   }
 }

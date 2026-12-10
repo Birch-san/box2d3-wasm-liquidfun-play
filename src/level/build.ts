@@ -562,6 +562,7 @@ export function buildLevel(physics: Physics, particles: Particles, qualityScale:
         physics.addBox(drink, 0.1, 0.18, 0, 0, 0, { density: 0.8, friction: 0.6 });
         physics.finishBody(drink);
         b2.b2Body_Disable(drink.id);
+        physics.refreshBody(drink);
       }
       jellies.push({
         material: MAT_JELLY0 + k, color: c, size: j.size, group: groupId!, outfit: j.outfit, place: j.place,

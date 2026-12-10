@@ -17,11 +17,10 @@
 //   by springboards; together with the tomato's stalk tip they are the launch points between planets.
 // - Ground pound (down while airborne): a slam along local gravity with extra weight; from orbit it
 //   pulls her towards the nearest planet.
-import type { b2JointId, b2PogoJointDef, b2Vec2, b2Rot } from 'box2d3-wasm';
+import type { b2JointId, b2PogoJointDef } from 'box2d3-wasm';
 import type { BodyRec, Physics } from './physics';
 import { BodyKind, CAT_CHARACTER, CAT_ALL } from './physics';
 import { clock, wrapAngle } from '../math';
-import { handlePtr } from './wasmMemory';
 import { WAVE, oceanWaves } from './gravity';
 
 export interface CharacterInput {
@@ -37,9 +36,6 @@ export const C1 = -0.12;
 export const C2 = 0.3;
 export const CAPSULE_RADIUS = 0.28;
 const POGO_REST = 0.75;
-// float offsets of b2PogoJointDef fields after `normal` (b2Vec2): hertz, dampingRatio, restLength,
-// maxTensionForce, maxCompressionForce, impulse, velocity
-const P_TENSION = 5, P_COMPRESSION = 6, P_IMPULSE = 7, P_VELOCITY = 8;
 
 export class Witch {
   readonly rec: BodyRec;
@@ -102,15 +98,15 @@ export class Witch {
   groundDistance = 0;
   private jumpTicks = 0;
 
-  private pogoId: b2JointId | null = null;
+  /** the current pogo joint (valid while hasPogo), its fields refreshed from b2CreatePogoJointFrom */
+  private readonly pogoId: b2JointId = { index1: 0, world0: 0, generation: 0 };
+  private hasPogo = false;
   private pogoImpulse = 0;
   private pogoVelocity = 0;
   private readonly pogoDef: b2PogoJointDef;
   private readonly pogoBase;
-  private readonly frameAp: b2Vec2;
-  private readonly frameBp: b2Vec2;
-  private readonly frameBq: b2Rot;
-  private readonly pogoNormal: b2Vec2;
+  /** rotation of local frame A (the default, identity), kept as numbers */
+  private readonly frameAq = { c: 1, s: 0 };
   private readonly local = new Float64Array(2);
 
   constructor(private readonly physics: Physics, x: number, y: number) {
@@ -128,67 +124,81 @@ export class Witch {
     this.x = x;
     this.y = y;
 
-    // one pogo joint definition, mutated in place every step; its nested members are borrowed views
-    // that are fetched once (each property access would create a new JS handle)
+    // one pogo joint definition for the bodies and flags (body A changes with the ground); the frames,
+    // normal, spring and warm starting values of each step's joint come from the argument block
+    // (b2CreatePogoJointFrom). The base is a borrowed view, fetched once.
     this.pogoDef = b2.b2DefaultPogoJointDef();
     this.pogoBase = this.pogoDef.base;
-    this.frameAp = this.pogoBase.localFrameA.p;
-    this.frameBp = this.pogoBase.localFrameB.p;
-    this.frameBq = this.pogoBase.localFrameB.q;
-    this.pogoNormal = this.pogoDef.normal;
     this.pogoBase.bodyIdB = this.rec.id;
     this.pogoBase.collideConnected = true;
-    this.pogoDef.restLength = POGO_REST;
-    this.pogoDef.hertz = this.pogoHertz;
-    this.pogoDef.dampingRatio = this.pogoDamping;
-    this.frameBp.x = 0;
-    this.frameBp.y = C1;
-
-    // raw float indices of the def's fields in wasm memory (see wasmMemory.ts), verified once
-    this.iA = handlePtr(this.frameAp) >> 2;
-    this.iQ = handlePtr(this.frameBq) >> 2;
-    this.iN = handlePtr(this.pogoNormal) >> 2;
-    const f = physics.mem.f32;
-    this.pogoDef.maxTensionForce = 123.5;
-    this.pogoDef.maxCompressionForce = 234.5;
-    this.pogoDef.impulse = 3.25;
-    this.pogoDef.velocity = -1.5;
-    this.frameAp.x = 0.75;
-    this.frameBq.s = 0.5;
-    this.raw = this.iA > 0 && this.iQ > 0 && this.iN > 0 && f[this.iA] === 0.75 && f[this.iQ + 1] === 0.5 &&
-      f[this.iN + P_TENSION] === 123.5 && f[this.iN + P_COMPRESSION] === 234.5 && f[this.iN + P_IMPULSE] === 3.25 &&
-      f[this.iN + P_VELOCITY] === -1.5;
-    if (!this.raw) console.warn('pogo joint def layout check failed: using the (allocating) embind setters');
+    const qA = this.pogoBase.localFrameA.q;
+    this.frameAq.c = qA.c;
+    this.frameAq.s = qA.s;
   }
 
-  private readonly iA: number;
-  private readonly iQ: number;
-  private readonly iN: number;
-  private readonly raw: boolean;
   private lastGround: BodyRec | null = null;
-  /** raw ray result reads, enabled once the layout has been checked against the embind getters */
-  private rayRaw = false;
-  private rayChecks = 0;
 
-  private checkRayLayout(result: object, x: number, y: number, nx: number, ny: number, fraction: number, index1: number): void {
-    const ptr = handlePtr(result) >> 2;
-    const f = this.physics.mem.f32;
-    this.rayRaw = ptr > 0 && f[ptr + 2] === Math.fround(x) && f[ptr + 3] === Math.fround(y) && f[ptr + 4] === Math.fround(nx) &&
-      f[ptr + 5] === Math.fround(ny) && f[ptr + 6] === Math.fround(fraction) && this.physics.mem.i32[ptr] === index1;
-    if (!this.rayRaw) console.warn('b2RayResult layout check failed: reading it through embind getters');
+  /** createPogo() arguments: anchor on the ground (body local), frame B rotation (cos, sin), normal, max compression and tension forces */
+  private readonly pogoArgs = new Float64Array(8);
+
+  /**
+   * b2CreatePogoJointFrom: the definition keeps the bodies and flags, the varying members go through the
+   * argument block in wasm memory (no doubles as arguments, so no garbage in any V8 tier).
+   */
+  private createPogo(): void {
+    const pa = this.pogoArgs, physics = this.physics, r = physics.r;
+    // local frame A: x, y, cos, sin; local frame B: x, y, cos, sin
+    r[0] = pa[0];
+    r[1] = pa[1];
+    r[2] = this.frameAq.c;
+    r[3] = this.frameAq.s;
+    r[4] = 0;
+    r[5] = C1;
+    r[6] = pa[2];
+    r[7] = pa[3];
+    // normal, hertz, damping ratio, rest length, max tension, max compression, impulse, velocity
+    r[8] = pa[4];
+    r[9] = pa[5];
+    r[10] = this.pogoHertz;
+    r[11] = this.pogoDamping;
+    r[12] = POGO_REST;
+    r[13] = pa[7];
+    r[14] = pa[6];
+    r[15] = this.pogoImpulse;
+    r[16] = this.pogoVelocity;
+    // the new id is written into the scratch block: copied into the one id object (| 0: small integers)
+    physics.b2.b2CreatePogoJointFrom(physics.worldId, this.pogoDef, physics.mem.args, physics.mem.scratch);
+    const f = physics.mem.f64, s = physics.mem.s;
+    this.pogoId.index1 = f[s] | 0;
+    this.pogoId.world0 = f[s + 1] | 0;
+    this.pogoId.generation = f[s + 2] | 0;
+    this.hasPogo = true;
+  }
+
+  /** closest ray cast from r[0], r[1] along r[2], r[3]; the hit is in the scratch block */
+  private castRay(): boolean {
+    const physics = this.physics;
+    return physics.b2.b2World_CastRayClosestFrom(physics.worldId, physics.mem.args, physics.queryFilter, physics.mem.scratch);
+  }
+
+  /** velocity of the ground body at the world point r[0], r[1], into the scratch block */
+  private pointVelocity(ground: BodyRec): void {
+    const physics = this.physics;
+    physics.b2.b2Body_GetWorldPointVelocityFrom(ground.id, physics.mem.args, physics.mem.scratch);
   }
 
   teleport(x: number, y: number): void {
-    const b2 = this.physics.b2;
-    const p = this.physics.v1;
-    p.x = x;
-    p.y = y;
-    const rot = b2.b2Body_GetRotation(this.rec.id);
-    b2.b2Body_SetTransform(this.rec.id, p, rot);
-    rot.delete();
-    p.x = 0;
-    p.y = 0;
-    b2.b2Body_SetLinearVelocity(this.rec.id, p);
+    const physics = this.physics;
+    const r = physics.r;
+    const o = 4 * this.rec.index;
+    r[0] = x;
+    r[1] = y;
+    r[2] = physics.xf[o + 2];
+    r[3] = physics.xf[o + 3];
+    physics.setTransform(this.rec);
+    r[0] = 0;
+    r[1] = 0;
+    physics.setVelocity(this.rec.id);
     this.x = x;
     this.y = y;
     this.jumping = false;
@@ -198,29 +208,27 @@ export class Witch {
   }
 
   private destroyPogo(): void {
-    if (this.pogoId !== null) {
+    if (this.hasPogo) {
       const b2 = this.physics.b2;
       if (b2.b2Joint_IsValid(this.pogoId)) b2.b2DestroyJoint(this.pogoId);
-      this.pogoId = null;
+      this.hasPogo = false;
     }
     this.pogoImpulse = 0;
     this.pogoVelocity = 0;
   }
 
-  /**
-   * After each step (after Physics.postStep, which read the capsule's transform from wasm memory):
-   * one embind return for the velocity, deleted immediately.
-   */
+  private readonly v = new Float64Array(2);
+
+  /** after each step (after Physics.postStep, which read the capsule's state) */
   sync(): void {
     const physics = this.physics;
     const o = 4 * this.rec.index;
     this.x = physics.xf[o];
     this.y = physics.xf[o + 1];
     this.angle = Math.atan2(physics.xf[o + 3], physics.xf[o + 2]);
-    const v = physics.b2.b2Body_GetLinearVelocity(this.rec.id);
-    this.vx = v.x;
-    this.vy = v.y;
-    v.delete();
+    physics.velocity(this.rec, this.v);
+    this.vx = this.v[0];
+    this.vy = this.v[1];
   }
 
   /** before each physics step */
@@ -303,8 +311,9 @@ export class Witch {
       const lift = gmag * this.gravityScale * (0.8 + 0.9 * (particleWet - 0.5));
       // currents drag her along the surface only (a waterfall must not pin her to the bottom)
       const flowT = ((field.probeVx - vx) * tx + (field.probeVy - vy) * ty) * 2 * particleWet;
-      physics.setVec(0, mass * (upx * lift + tx * flowT), mass * (upy * lift + ty * flowT));
-      b2.b2Body_ApplyForceToCenter(id, physics.v1, true);
+      physics.r[0] = mass * (upx * lift + tx * flowT);
+      physics.r[1] = mass * (upy * lift + ty * flowT);
+      physics.applyForce(id, true);
     }
 
     // gravity
@@ -320,54 +329,40 @@ export class Witch {
         fgy = field.near[1] * 30;
       }
     }
-    physics.setVec(0, fgx * mass, fgy * mass);
-    b2.b2Body_ApplyForceToCenter(id, physics.v1, true);
+    physics.r[0] = fgx * mass;
+    physics.r[1] = fgy * mass;
+    physics.applyForce(id, true);
 
     // ground probe from the centre of the lower capsule circle, along -up
     const rayLength = this.onGround ? POGO_REST * 1.8 : POGO_REST;
     const ox = px - qs * C1, oy = py + qc * C1; // body point (0, C1)
-    physics.setVec(1, ox, oy);
-    physics.setVec(2, -upx * rayLength, -upy * rayLength);
-    const result = b2.b2World_CastRayClosest(physics.worldId, physics.v2, physics.v3, physics.queryFilter);
-    const hit = result.hit;
+    physics.r[0] = ox;
+    physics.r[1] = oy;
+    physics.r[2] = -upx * rayLength;
+    physics.r[3] = -upy * rayLength;
+    const hit = this.castRay();
     let hitX = 0, hitY = 0, nX = 0, nY = 0, fraction = 1;
     let ground: BodyRec | undefined;
     if (hit) {
-      // b2RayResult { b2ShapeId shapeId; b2Vec2 point, normal; float fraction; ... } read from wasm
-      // memory: each embind property access (result.point, .normal, .shapeId) would create a handle
-      const ptr = this.rayRaw ? handlePtr(result) >> 2 : 0;
-      if (ptr > 0) {
-        const f = physics.mem.f32;
-        hitX = f[ptr + 2];
-        hitY = f[ptr + 3];
-        nX = f[ptr + 4];
-        nY = f[ptr + 5];
-        fraction = f[ptr + 6];
-        ground = physics.shapeOwner.get(physics.mem.i32[ptr]);
-      } else {
-        const point = result.point;
-        const normal = result.normal;
-        const shapeId = result.shapeId;
-        hitX = point.x;
-        hitY = point.y;
-        nX = normal.x;
-        nY = normal.y;
-        fraction = result.fraction;
-        ground = physics.shapeOwner.get(shapeId.index1);
-        if (this.rayRaw === false && this.rayChecks++ < 1) this.checkRayLayout(result, hitX, hitY, nX, nY, fraction, shapeId.index1);
-      }
+      // [point.x, point.y, normal.x, normal.y, fraction, shapeId.index1, world0, generation, ...]
+      const f = physics.mem.f64, s = physics.mem.s;
+      hitX = f[s];
+      hitY = f[s + 1];
+      nX = f[s + 2];
+      nY = f[s + 3];
+      fraction = f[s + 4];
+      ground = physics.shapeOwner.get(f[s + 5] | 0);
     }
-    result.delete();
     this.groundDistance = hit ? fraction * rayLength : rayLength;
 
     // ground velocity at the contact (standing on the boat)
     let gvx = 0, gvy = 0;
     if (ground && ground.kind !== BodyKind.Static) {
-      physics.setVec(1, hitX, hitY);
-      const gv = b2.b2Body_GetWorldPointVelocity(ground.id, physics.v2);
-      gvx = gv.x;
-      gvy = gv.y;
-      gv.delete();
+      physics.r[0] = hitX;
+      physics.r[1] = hitY;
+      this.pointVelocity(ground);
+      gvx = physics.mem.f64[physics.mem.s];
+      gvy = physics.mem.f64[physics.mem.s + 1];
     }
 
     const relVt = (vx - gvx) * tx + (vy - gvy) * ty;
@@ -503,8 +498,9 @@ export class Witch {
     const ix = mass * (dv * tx + (jumpDv + (thrust + swimUp) * dt) * upx + launchX);
     const iy = mass * (dv * ty + (jumpDv + (thrust + swimUp) * dt) * upy + launchY);
     if (ix !== 0 || iy !== 0) {
-      physics.setVec(0, ix, iy);
-      b2.b2Body_ApplyLinearImpulseToCenter(id, physics.v1, true);
+      physics.r[0] = ix;
+      physics.r[1] = iy;
+      physics.applyImpulse(id, true);
     }
     this.walkSpeed = newVt;
     this.upSpeed = relVn;
@@ -512,20 +508,22 @@ export class Witch {
     // upright relative to local gravity: drive the angular velocity towards the up angle
     const target = Math.atan2(-upx, upy);
     const lean = this.swimming && !wading ? -0.35 * throttle : 0;
-    b2.b2Body_SetAngularVelocity(id, wrapAngle(target + lean - this.angle) * (this.swimming ? 6 : 14));
+    physics.r[0] = wrapAngle(target + lean - this.angle) * (this.swimming ? 6 : 14);
+    physics.setAngularVelocity(id);
 
     // the pogo joint is rebuilt every step (the ground may be a different body)
-    if (this.pogoId !== null) {
+    if (this.hasPogo) {
       if (b2.b2Joint_IsValid(this.pogoId)) {
-        this.pogoImpulse = b2.b2PogoJoint_GetImpulse(this.pogoId);
-        this.pogoVelocity = b2.b2PogoJoint_GetCurrentSpeed(this.pogoId);
+        // [current length, current speed, impulse]
+        b2.b2PogoJoint_GetStateInto(this.pogoId, physics.mem.scratch);
+        this.pogoVelocity = physics.mem.f64[physics.mem.s + 1];
+        this.pogoImpulse = physics.mem.f64[physics.mem.s + 2];
         b2.b2DestroyJoint(this.pogoId);
       }
-      this.pogoId = null;
+      this.hasPogo = false;
     }
     if (hit && ground && jumpDv === 0 && launchX === 0 && launchY === 0 && !this.levitating) {
       const weight = mass * Math.max(gmag, 2) * this.gravityScale;
-      const def = this.pogoDef;
       if (ground !== this.lastGround) {
         this.pogoBase.bodyIdA = ground.id;
         this.lastGround = ground;
@@ -543,33 +541,16 @@ export class Witch {
       }
       // pogo axis = frame B y-axis = local up expressed in the body frame
       const lux = qc * upx + qs * upy, luy = -qs * upx + qc * upy;
-      const tension = this.jumping ? 0 : 100 * weight;
-      if (this.raw) {
-        const f = physics.mem.f32;
-        f[this.iA] = ax;
-        f[this.iA + 1] = ay;
-        f[this.iQ] = luy;
-        f[this.iQ + 1] = -lux;
-        const n = this.iN;
-        f[n] = nX;
-        f[n + 1] = nY;
-        f[n + P_COMPRESSION] = 100 * weight;
-        f[n + P_TENSION] = tension;
-        f[n + P_IMPULSE] = this.pogoImpulse;
-        f[n + P_VELOCITY] = this.pogoVelocity;
-      } else {
-        this.frameAp.x = ax;
-        this.frameAp.y = ay;
-        this.frameBq.c = luy;
-        this.frameBq.s = -lux;
-        this.pogoNormal.x = nX;
-        this.pogoNormal.y = nY;
-        def.maxCompressionForce = 100 * weight;
-        def.maxTensionForce = tension;
-        def.impulse = this.pogoImpulse;
-        def.velocity = this.pogoVelocity;
-      }
-      this.pogoId = b2.b2CreatePogoJoint(physics.worldId, def);
+      const pa = this.pogoArgs;
+      pa[0] = ax;
+      pa[1] = ay;
+      pa[2] = luy;
+      pa[3] = -lux;
+      pa[4] = nX;
+      pa[5] = nY;
+      pa[6] = 100 * weight;
+      pa[7] = this.jumping ? 0 : 100 * weight;
+      this.createPogo();
     } else {
       this.pogoImpulse = 0;
       this.pogoVelocity = 0;

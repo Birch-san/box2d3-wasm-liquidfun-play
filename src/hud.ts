@@ -153,9 +153,20 @@ export class Hud {
     this.statsVisible = !this.statsVisible;
     this.stats.style.display = this.statsVisible ? '' : 'none';
     this.game.renderer.timers.enabled = this.statsVisible;
+    // Box2D's own step profile (its clock reads produce garbage) only while the stats are shown
+    this.game.physics.setProfiling(this.statsVisible);
   }
 
-  message(text: string): void {
+  /** Box2D's b2World_GetProfile (profiling is enabled while the stats are shown) */
+  private profileLine(): string {
+    const g = this.game;
+    const p = g.loaded.box2d.b2World_GetProfile(g.physics.worldId);
+    const line = `box2d profile ms: step ${p.step.toFixed(2)} · particles ${p.particles.toFixed(2)} · collide ${p.collide.toFixed(2)} · solve ${p.solve.toFixed(2)}`;
+    p.delete();
+    return line;
+  }
+
+    message(text: string): void {
     this.toast.textContent = text;
     this.toast.classList.add('show');
     this.toastTimer = 4;
@@ -198,6 +209,7 @@ export class Hud {
       `${gpu}\n` +
       `box2d ${g.loaded.flavour}, ${g.loaded.threads ? g.loaded.threads + ' workers' : '1 thread'} · particle iterations ${g.particles.iterationCount} · fluid ${g.renderer.floatTargets ? 'RGBA16F' : 'RGBA8'}\n` +
       (mem ? `JS heap ${(mem.usedJSHeapSize / 1048576).toFixed(1)} MB, growth ~${(this.heapRate / 1024).toFixed(1)} KB/s (${(this.heapRate / Math.max(1, this.fps) / 1024).toFixed(2)} KB/frame)\n` : '') +
-      `wasm heap ${(g.loaded.box2d.HEAPU8.buffer.byteLength / 1048576).toFixed(0)} MB, growths since start ${g.heapGrowths} · dropped ${g.loop.droppedMs.toFixed(0)} ms`;
+      `wasm heap ${(g.physics.mem.heapBytes() / 1048576).toFixed(0)} MB, growths since start ${g.heapGrowths} · dropped ${g.loop.droppedMs.toFixed(0)} ms\n` +
+      this.profileLine();
   }
 }

@@ -3,8 +3,9 @@
 // Everything per step and per frame is allocation free:
 // - centre, mean velocity and the second moments of each jelly come for free from the gravity pass
 //   over the particle views (GravityField.jellySums), so no embind getters are needed for them;
-// - the rotation is integrated from b2ParticleGroup_GetAngularVelocity (returns a plain number);
-// - hops use b2ParticleGroup_ApplyLinearImpulse with a reused b2Vec2;
+// - the rotation is integrated from the group's angular velocity (b2ParticleGroup_GetStateInto writes
+//   it into the scratch block);
+// - hops use b2ParticleGroup_ApplyLinearImpulseFrom (impulse in the Physics.r argument block);
 // - timers live in typed arrays, randomness comes from a seeded PRNG.
 import type { Physics } from './physics/physics';
 import type { JellyInfo } from './level/build';
@@ -87,7 +88,9 @@ export class Jellies {
       st[o + F.SX] += (Math.sqrt(Math.max(1e-4, 12 * vt)) / L - st[o + F.SX]) * 0.5;
       st[o + F.SY] += (Math.sqrt(Math.max(1e-4, 12 * vu)) / L - st[o + F.SY]) * 0.5;
       // rotation: integrate the group's angular velocity; settle on a flat side when resting
-      const w = b2.b2ParticleGroup_GetAngularVelocity(info.group);
+      // [center x, y, linear velocity x, y, angular velocity, mass, inertia]
+      b2.b2ParticleGroup_GetStateInto(info.group, this.physics.mem.scratch);
+      const w = this.physics.mem.f64[this.physics.mem.s + 4];
       let angle = st[o + F.ANGLE] + w * dt;
       if (this.age[k] <= dt * 1.5) angle = Math.atan2(-ux, uy); // start upright
       const vn = vx * ux + vy * uy;
@@ -164,14 +167,21 @@ export class Jellies {
       const hx = st[o + F.HOME_X] - x, hy = st[o + F.HOME_Y] - y;
       const homeT = hx * tx + hy * ty;
       if (Math.abs(homeT) > 3) dir = homeT > 0 ? 1 : -1;
-      this.physics.setVec(0, m * (tx * dir * 1.7 + ux * 4.6), m * (ty * dir * 1.7 + uy * 4.6));
-      this.physics.b2.b2ParticleGroup_ApplyLinearImpulse(info.group, this.physics.v1);
+      this.physics.r[0] = m * (tx * dir * 1.7 + ux * 4.6);
+      this.physics.r[1] = m * (ty * dir * 1.7 + uy * 4.6);
+      this.impulse(k);
     } else if (st[o + F.IN_SEA] > 0 && Math.random() < 0.5) {
       // paddle a little
       const dir = Math.random() < 0.5 ? -1 : 1;
-      this.physics.setVec(0, m * (tx * dir * 1.2 + ux * 1.5), m * (ty * dir * 1.2 + uy * 1.5));
-      this.physics.b2.b2ParticleGroup_ApplyLinearImpulse(info.group, this.physics.v1);
+      this.physics.r[0] = m * (tx * dir * 1.2 + ux * 1.5);
+      this.physics.r[1] = m * (ty * dir * 1.2 + uy * 1.5);
+      this.impulse(k);
     }
+  }
+
+  /** b2ParticleGroup_ApplyLinearImpulseFrom on jelly k with the impulse in Physics.r[0], r[1] */
+  private impulse(k: number): void {
+    this.physics.b2.b2ParticleGroup_ApplyLinearImpulseFrom(this.infos[k].group, this.physics.mem.args);
   }
 
   /** push jellies near a point away from it (ground pound), and startle them */
@@ -183,8 +193,9 @@ export class Jellies {
       const d = Math.sqrt(dx * dx + dy * dy);
       if (d > radius || d < 1e-3) continue;
       const m = this.infos[k].mass * 5 * (1 - d / radius);
-      this.physics.setVec(0, (dx / d) * m + st[o + F.UPX] * m, (dy / d) * m + st[o + F.UPY] * m);
-      this.physics.b2.b2ParticleGroup_ApplyLinearImpulse(this.infos[k].group, this.physics.v1);
+      this.physics.r[0] = (dx / d) * m + st[o + F.UPX] * m;
+      this.physics.r[1] = (dy / d) * m + st[o + F.UPY] * m;
+      this.impulse(k);
       if (st[o + F.MOOD] !== MOOD_GRUMPY) {
         st[o + F.MOOD] = MOOD_SURPRISED;
         st[o + F.MOOD_T] = 1.2;
@@ -210,18 +221,22 @@ export class Jellies {
     const ux = st[o + F.UPX], uy = st[o + F.UPY], tx = uy, ty = -ux;
     const drink = info.drink;
     if (!drink) return;
-    const b2 = this.physics.b2;
-    const p = this.physics.v1;
-    const px = x + tx * info.size * 0.6 + ux * info.size * 0.1, py = y + ty * info.size * 0.6 + uy * info.size * 0.1;
-    p.x = px;
-    p.y = py;
+    const physics = this.physics;
+    const b2 = physics.b2;
+    const r = physics.r;
+    r[0] = x + tx * info.size * 0.6 + ux * info.size * 0.1;
+    r[1] = y + ty * info.size * 0.6 + uy * info.size * 0.1;
+    // a rare event: b2MakeRot's handle is fine here
     const rot = b2.b2MakeRot(Math.atan2(-ux, uy));
-    b2.b2Body_SetTransform(drink.id, p, rot);
+    r[2] = rot.c;
+    r[3] = rot.s;
     rot.delete();
+    physics.setTransform(drink);
     b2.b2Body_Enable(drink.id);
-    p.x = vx + tx * 1.5 + ux * 2;
-    p.y = vy + ty * 1.5 + uy * 2;
-    b2.b2Body_SetLinearVelocity(drink.id, p);
+    physics.refreshBody(drink);
+    r[0] = vx + tx * 1.5 + ux * 2;
+    r[1] = vy + ty * 1.5 + uy * 2;
+    physics.setVelocity(drink.id);
     b2.b2Body_SetAngularVelocity(drink.id, 4);
     this.drinkDropped = true;
   }

@@ -276,18 +276,23 @@ export class Renderer {
     out[1] = v.y + s * lx + c * ly;
   }
 
+  /** straight from wasm memory: the WebGL2 bufferSubData(srcData, srcOffset, length) form over the heap views */
   uploadParticles(): void {
     const gl = this.gl;
     const p = this.particles;
-    if (p.count === 0) return;
+    const n = p.count;
+    if (n === 0) return;
+    const mem = this.physics.mem;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.pBuffers[0]);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, p.positions);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, mem.f32, p.positions, 2 * n);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.pBuffers[1]);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, p.colors);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, mem.u8, p.colors, 4 * n);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.pBuffers[2]);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, p.velocities);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, mem.f32, p.velocities, 2 * n);
+    // (the weights only exist once the system has been stepped)
+    if (p.weights === 0) return;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.pBuffers[3]);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, p.weights);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, mem.f32, p.weights, n);
   }
 
   /** particle quad half size comes from this.pSize, the time from this.timeRef */

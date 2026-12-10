@@ -1,16 +1,17 @@
 // The Box2D world, its bodies and the per-step application of variable gravity and buoyancy.
 //
-// Hot path rules followed here (see README "No GC pauses"):
-// - argument objects (b2Vec2) are created once and written through a Float32Array aliasing their
-//   wasm memory (setVec), because embind setters box doubles and b2Vec2.Set() returns a new handle,
-// - ids are plain JS objects created at load time and reused,
-// - body transforms are read from a C++ debug-draw command buffer in wasm memory (one b2World_Draw
-//   per step) instead of b2Body_GetPosition/GetRotation, which return garbage handles.
+// Hot path rules followed here (see README "No GC in the frame loop"), with box2d3-wasm's zero-garbage
+// helpers:
+// - forces, velocities and transforms go through the ...From helpers: the doubles are written into the
+//   `r` argument block in wasm memory and the call passes only ids, integers and booleans, which does
+//   not allocate even in code V8 has not optimized,
+// - ids are plain JS objects created at load time and reused (passing them allocates nothing),
+// - body transforms, velocities and the awake flags come from one BodyStateBuffer update per step (the
+//   bodies that moved in the step), read through a Float32Array over the wasm heap.
 import type { Box2D } from './box2d';
-import type { b2BodyId, b2ShapeId, b2Vec2, b2WorldId, TaskSystem, b2QueryFilter, b2ParticleSystemId } from 'box2d3-wasm';
+import type { b2BodyId, b2ShapeId, b2WorldId, TaskSystem, b2QueryFilter, b2ParticleSystemId, BodyStateBuffer } from 'box2d3-wasm';
 import { GravityField } from './gravity';
-import { WasmMemory, handlePtr } from './wasmMemory';
-import type { DebugDrawCommandBuffer } from 'box2d3-wasm';
+import { WasmMemory } from './wasmMemory';
 import type { Pt } from '../level/geometry';
 import type { MeshBuilder } from '../render/mesh';
 
@@ -54,15 +55,12 @@ export interface BodyRec {
   mesh: MeshBuilder | null;
   /** a gravity source this body was placed on (kept "upright" for rendering hints) */
   linearDampingInOcean: number;
-  /** for capsule-only bodies: local axis angle and midpoint (transforms from capsule draw commands) */
-  capsuleAngle: number;
-  /** local midpoint of the capsule */
-  capMx: number;
-  capMy: number;
+  /** slot in Physics.states (non-static bodies), -1 for static bodies */
+  slot: number;
 }
 
-/** shape customColor marker: 0xA0 in the high byte, body index in the low 16 bits */
-const COLOR_MARK = 0xa00000;
+/** values per body in a BodyStateBuffer: x, y, cos, sin, vx, vy, angular velocity, awake */
+const STATE_STRIDE = 8;
 
 export interface Ocean {
   cx: number;
@@ -83,7 +81,7 @@ export class Physics {
   readonly field = new GravityField();
   readonly bodies: BodyRec[] = [];
   readonly dynamics: BodyRec[] = [];
-  /** per body: x, y, cos, sin (updated each step for awake dynamic bodies) */
+  /** per body: x, y, cos, sin (updated after each step for the bodies that moved) */
   xf = new Float32Array(4 * 256);
   readonly shapeOwner = new Map<number, BodyRec>();
   readonly oceans: Ocean[] = [];
@@ -94,11 +92,16 @@ export class Physics {
   readonly stats: WorldStats = { stepMs: 0, particleMs: 0, bodyPassMs: 0, steps: 0 };
   readonly subSteps = 4;
 
-  // reusable argument objects
-  readonly v1: b2Vec2;
-  readonly v2: b2Vec2;
-  readonly v3: b2Vec2;
-  private readonly zero: b2Vec2;
+  /**
+   * the argument block of the ...From helpers in wasm memory (Physics.mem.r): the small wrappers below
+   * (applyForce, setVelocity, setTransform...) take their numbers from it
+   */
+  get r(): Float64Array {
+    return this.mem.r;
+  }
+  /** transforms, velocities and awake flags of all non-static bodies, updated after every step */
+  readonly states: BodyStateBuffer;
+  private readonly moving: BodyRec[] = [];
 
   /** mouse magic acting on light bodies */
   attractX = 0;
@@ -114,54 +117,60 @@ export class Physics {
     def.maximumLinearSpeed = 60;
     this.worldId = taskSystem ? b2.b2CreateThreadedWorld(def, taskSystem) : b2.b2CreateWorld(def);
     def.delete();
-    this.v1 = new b2.b2Vec2(0, 0);
-    this.v2 = new b2.b2Vec2(0, 0);
-    this.v3 = new b2.b2Vec2(0, 0);
-    this.zero = new b2.b2Vec2(0, 0);
+    // Box2D's profile timers read performance.now() ~70 times per step (garbage): only while the stats
+    // are shown (setProfiling). The step time itself is measured once around b2World_Step.
+    b2.b2World_EnableProfiling(this.worldId, false);
     this.queryFilter = b2.b2DefaultQueryFilter();
     this.queryFilter.categoryBits = CAT_CHARACTER;
     this.queryFilter.maskBits = CAT_ALL & ~CAT_CHARACTER;
-    this.ground = this.addBody({ kind: BodyKind.Static, x: 0, y: 0, name: 'ground' });
-
     this.mem = new WasmMemory(b2);
-    this.vi = [handlePtr(this.v1) >> 2, handlePtr(this.v2) >> 2, handlePtr(this.v3) >> 2, handlePtr(this.zero) >> 2];
-    // check the raw layout against the embind setters once
-    this.v1.x = 1.25;
-    this.v1.y = -2.5;
-    this.rawVecs = this.vi[0] > 0 && this.mem.f32[this.vi[0]] === 1.25 && this.mem.f32[this.vi[0] + 1] === -2.5;
-    if (!this.rawVecs) console.warn('b2Vec2 memory layout check failed: using the (allocating) embind setters');
-
-    this.drawBuffer = new b2.DebugDrawCommandBuffer(8192);
-    const draw = this.drawBuffer.GetDebugDraw()!;
-    draw.drawShapes = true;
-    draw.drawJoints = false;
-    draw.drawParticles = false;
-    draw.drawJointExtras = false;
-    this.debugDraw = draw;
-    this.cmdStride = this.drawBuffer.GetCommandStride();
+    this.states = new b2.BodyStateBuffer(256);
+    this.ground = this.addBody({ kind: BodyKind.Static, x: 0, y: 0, name: 'ground' });
   }
 
   readonly mem: WasmMemory;
-  /** float indices of v1, v2, v3, zero in wasm memory */
-  private readonly vi: number[];
-  private readonly rawVecs: boolean;
-  private readonly drawBuffer: DebugDrawCommandBuffer;
-  private readonly debugDraw;
-  private readonly cmdStride: number;
-  private seen = new Int32Array(256);
-  private stamp = 0;
 
-  /** write a b2Vec2 argument (0: v1, 1: v2, 2: v3) without allocating */
-  setVec(k: number, x: number, y: number): void {
-    if (this.rawVecs) {
-      const f = this.mem.f32, i = this.vi[k];
-      f[i] = x;
-      f[i + 1] = y;
-    } else {
-      const v = k === 0 ? this.v1 : k === 1 ? this.v2 : this.v3;
-      v.x = x;
-      v.y = y;
-    }
+  /** Box2D's own step profile (b2World_GetProfile), for the stats display */
+  setProfiling(on: boolean): void {
+    this.b2.b2World_EnableProfiling(this.worldId, on);
+  }
+
+  // ---------------------------------------------------------------- small wrappers (arguments in r)
+
+  /** force r[0], r[1] at the centre of mass */
+  applyForce(id: b2BodyId, wake: boolean): void {
+    this.b2.b2Body_ApplyForceToCenterFrom(id, this.mem.args, wake);
+  }
+
+  /** linear impulse r[0], r[1] at the centre of mass */
+  applyImpulse(id: b2BodyId, wake: boolean): void {
+    this.b2.b2Body_ApplyLinearImpulseToCenterFrom(id, this.mem.args, wake);
+  }
+
+  /** angular velocity r[0] */
+  setAngularVelocity(id: b2BodyId): void {
+    this.b2.b2Body_SetAngularVelocityFrom(id, this.mem.args);
+  }
+
+  /** linear velocity r[0], r[1] */
+  setVelocity(id: b2BodyId): void {
+    this.b2.b2Body_SetLinearVelocityFrom(id, this.mem.args);
+  }
+
+  /**
+   * position r[0], r[1] and rotation (cos r[2], sin r[3]); the body's cached state is refreshed (a body
+   * moved while asleep reports no move event)
+   */
+  setTransform(rec: BodyRec): void {
+    this.b2.b2Body_SetTransformFrom(rec.id, this.mem.args);
+    this.refreshBody(rec);
+  }
+
+  /** after enabling/disabling a body or moving it by hand: re-read its state now */
+  refreshBody(rec: BodyRec): void {
+    if (rec.slot < 0) return;
+    this.states.UpdateSlot(rec.slot);
+    this.readState(rec);
   }
 
   // ---------------------------------------------------------------- building (load time)
@@ -191,7 +200,7 @@ export class Physics {
     const rec: BodyRec = {
       index: this.bodies.length, id, kind: o.kind, name: o.name, gravity: o.gravity ?? o.kind === BodyKind.Dynamic,
       magnetic: o.magnetic ?? false, mass: 0, lcx: 0, lcy: 0, awake: true, shapes: [], buoyant: [], mesh: null,
-      linearDampingInOcean: 0, capsuleAngle: 0, capMx: 0, capMy: 0,
+      linearDampingInOcean: 0, slot: -1,
     };
     b2.b2Body_SetUserData(id, rec.index + 1);
     this.bodies.push(rec);
@@ -206,12 +215,15 @@ export class Physics {
     this.xf[o4 + 2] = Math.cos(angle);
     this.xf[o4 + 3] = Math.sin(angle);
     if (o.kind === BodyKind.Dynamic) this.dynamics.push(rec);
+    if (o.kind !== BodyKind.Static) {
+      rec.slot = this.states.Add(id);
+      this.moving.push(rec);
+    }
     return rec;
   }
 
-  private shapeDef(o: ShapeOptions, rec: BodyRec) {
+  private shapeDef(o: ShapeOptions) {
     const sd = this.b2.b2DefaultShapeDef();
-    sd.material.customColor = COLOR_MARK | rec.index;
     sd.density = o.density ?? 1;
     sd.material.friction = o.friction ?? 0.6;
     sd.material.restitution = o.restitution ?? 0;
@@ -233,7 +245,7 @@ export class Physics {
     const b2 = this.b2;
     const hull = b2.b2ComputeHull(points.map(([x, y]) => ({ x, y })));
     const poly = b2.b2MakePolygon(hull, radius);
-    const sd = this.shapeDef(o, rec);
+    const sd = this.shapeDef(o);
     const id = b2.b2CreatePolygonShape(rec.id, sd, poly);
     sd.delete();
     poly.delete();
@@ -246,7 +258,7 @@ export class Physics {
     const centre = new b2.b2Vec2(cx, cy);
     const rot = b2.b2MakeRot(angle);
     const poly = b2.b2MakeOffsetBox(hx, hy, centre, rot);
-    const sd = this.shapeDef(o, rec);
+    const sd = this.shapeDef(o);
     const id = b2.b2CreatePolygonShape(rec.id, sd, poly);
     sd.delete();
     poly.delete();
@@ -261,7 +273,7 @@ export class Physics {
     circle.center.x = cx;
     circle.center.y = cy;
     circle.radius = r;
-    const sd = this.shapeDef(o, rec);
+    const sd = this.shapeDef(o);
     const id = b2.b2CreateCircleShape(rec.id, sd, circle);
     sd.delete();
     circle.delete();
@@ -276,10 +288,7 @@ export class Physics {
     capsule.center2.x = x2;
     capsule.center2.y = y2;
     capsule.radius = r;
-    rec.capsuleAngle = Math.atan2(y2 - y1, x2 - x1);
-    rec.capMx = (x1 + x2) / 2;
-    rec.capMy = (y1 + y2) / 2;
-    const sd = this.shapeDef(o, rec);
+    const sd = this.shapeDef(o);
     const id = b2.b2CreateCapsuleShape(rec.id, sd, capsule);
     sd.delete();
     capsule.delete();
@@ -316,60 +325,35 @@ export class Physics {
   // ---------------------------------------------------------------- per step
 
   /**
-   * After each step: refresh the cached transforms of awake dynamic bodies (and moving kinematic
-   * ones). The cache is used for rendering and for the forces before the next step, so each body is
-   * read once per step.
+   * After each step: refresh the cached transforms (and awake flags) of the bodies that moved, from one
+   * BodyStateBuffer update (b2World's body move events). The cache is used for rendering and for the
+   * forces before the next step, so each body is read once per step.
    */
   postStep(): void {
-    const b2 = this.b2;
-    const xf = this.xf;
-    const mem = this.mem;
-    mem.refresh();
-    // one C++ debug draw of all shapes into wasm memory; each record carries its body's transform
-    b2.b2World_Draw(this.worldId, this.debugDraw);
-    const base = this.drawBuffer.GetCommandsData();
-    const n = this.drawBuffer.GetCommandsSize();
-    const stride = this.cmdStride;
-    const u8 = mem.u8, u32 = mem.u32, f32 = mem.f32;
-    const bodies = this.bodies;
-    if (this.seen.length < bodies.length) this.seen = new Int32Array(bodies.length * 2);
-    const stamp = ++this.stamp;
-    for (let i = 0; i < n; i++) {
-      const at = base + i * stride;
-      const color = u32[(at + 4) >> 2];
-      if ((color & 0xff0000) !== COLOR_MARK) continue;
-      const index = color & 0xffff;
-      if (index >= bodies.length || this.seen[index] === stamp) continue;
-      const rec = bodies[index];
-      if (rec.kind === BodyKind.Static) continue;
-      const type = u8[at];
-      const f = (at + 12) >> 2;
-      const o = 4 * index;
-      if (type === 1 || type === 3) {
-        // solid polygon: body transform; solid circle: circle centre (our circles sit at the origin)
-        xf[o] = f32[f];
-        xf[o + 1] = f32[f + 1];
-        xf[o + 2] = f32[f + 3];
-        xf[o + 3] = f32[f + 2];
-      } else if (type === 4) {
-        const x1 = f32[f], y1 = f32[f + 1], x2 = f32[f + 2], y2 = f32[f + 3];
-        const a = Math.atan2(y2 - y1, x2 - x1) - rec.capsuleAngle;
-        const c = Math.cos(a), sn = Math.sin(a);
-        xf[o] = 0.5 * (x1 + x2) - (c * rec.capMx - sn * rec.capMy);
-        xf[o + 1] = 0.5 * (y1 + y2) - (sn * rec.capMx + c * rec.capMy);
-        xf[o + 2] = c;
-        xf[o + 3] = sn;
-      } else {
-        continue;
-      }
-      this.seen[index] = stamp;
-    }
-    this.drawBuffer.ClearCommands();
-    const dyn = this.dynamics;
-    for (let i = 0; i < dyn.length; i++) dyn[i].awake = b2.b2Body_IsAwake(dyn[i].id);
+    this.states.UpdateMoved(this.worldId);
+    this.mem.refresh();
+    const moving = this.moving;
+    for (let i = 0; i < moving.length; i++) this.readState(moving[i]);
   }
 
-  readonly movingKinematics: BodyRec[] = [];
+  /** linear velocity of a non-static body after the last step, into out[0..1] */
+  velocity(rec: BodyRec, out: Float64Array): void {
+    const f = this.mem.f32, k = (this.states.GetDataPointer() >> 2) + rec.slot * STATE_STRIDE;
+    out[0] = f[k + 4];
+    out[1] = f[k + 5];
+  }
+
+  private readState(rec: BodyRec): void {
+    const f = this.mem.f32, xf = this.xf;
+    const k = (this.states.GetDataPointer() >> 2) + rec.slot * STATE_STRIDE;
+    const o = 4 * rec.index;
+    xf[o] = f[k];
+    xf[o + 1] = f[k + 1];
+    xf[o + 2] = f[k + 2];
+    xf[o + 3] = f[k + 3];
+    rec.awake = f[k + 7] > 0;
+  }
+
   /** water density and linear drag for applyBuoyancy (the witch uses her own) */
   buoyDensity = 1.6;
   buoyDrag = 0.6;
@@ -380,10 +364,8 @@ export class Physics {
   /** before each step: gravity, buoyancy and magic for awake dynamic bodies */
   preStep(): void {
     const t0 = performance.now();
-    const b2 = this.b2;
     const field = this.field;
     const xf = this.xf;
-    const force = this.v1;
     const dyn = this.dynamics;
     for (let i = 0; i < dyn.length; i++) {
       const rec = dyn[i];
@@ -407,8 +389,10 @@ export class Physics {
           fy += dy * a * rec.mass;
         }
       }
-      this.setVec(0, fx, fy);
-      b2.b2Body_ApplyForceToCenter(rec.id, force, false);
+      const r = this.r;
+      r[0] = fx;
+      r[1] = fy;
+      this.applyForce(rec.id, false);
       if (rec.buoyant.length > 0) this.applyBuoyancy(rec);
     }
     this.stats.bodyPassMs = performance.now() - t0;
@@ -417,14 +401,11 @@ export class Physics {
   /**
    * Analytic buoyancy: the local water plane is the tangent of the ocean circle under the body
    * (normal = away from the planet centre, i.e. against gravity), surface at the ocean radius.
-   * b2Shape_ApplyBuoyancy uses the world gravity vector for the buoyant force, so the world gravity is
-   * set to the local field just for this call (all bodies have gravityScale 0 and the particle system
-   * gravityScale 0, so world gravity has no other effect).
+   * b2Shape_ApplyBuoyancyWithGravity takes the local gravity (the world gravity is zero).
    */
   applyBuoyancy(rec: BodyRec): void {
     // the body centre is in field.at (and field.gx/gy is the gravity there): no double arguments
     const wx = this.field.at[0], wy = this.field.at[1];
-    const b2 = this.b2;
     for (let k = 0; k < this.oceans.length; k++) {
       const ocean = this.oceans[k];
       const dx = wx - ocean.cx, dy = wy - ocean.cy;
@@ -432,16 +413,21 @@ export class Physics {
       const reach = ocean.radius + 3;
       if (d2 > reach * reach || d2 < 1e-6) continue;
       const d = Math.sqrt(d2);
-      const nx = dx / d, ny = dy / d;
-      this.setVec(1, this.field.gx, this.field.gy);
-      b2.b2World_SetGravity(this.worldId, this.v2);
-      const normal = this.v2;
-      this.setVec(1, nx, ny);
-      const surface = this.v3;
-      this.setVec(2, ocean.cx + nx * ocean.radius, ocean.cy + ny * ocean.radius);
-      for (let j = 0; j < rec.buoyant.length; j++) {
-        b2.b2Shape_ApplyBuoyancy(rec.buoyant[j], normal, surface, this.buoyDensity, this.zero, this.buoyDrag, 0.6, false);
-      }
+      // b2Shape_ApplyBuoyancyWithGravityFrom: normal, surface point, density, current, linear and
+      // angular drag, gravity
+      const r = this.r;
+      r[0] = dx / d;
+      r[1] = dy / d;
+      r[2] = ocean.cx + r[0] * ocean.radius;
+      r[3] = ocean.cy + r[1] * ocean.radius;
+      r[4] = this.buoyDensity;
+      r[5] = 0;
+      r[6] = 0;
+      r[7] = this.buoyDrag;
+      r[8] = 0.6;
+      r[9] = this.field.gx;
+      r[10] = this.field.gy;
+      for (let j = 0; j < rec.buoyant.length; j++) this.b2.b2Shape_ApplyBuoyancyWithGravityFrom(rec.buoyant[j], this.mem.args, false);
     }
   }
 
@@ -451,20 +437,6 @@ export class Physics {
     this.taskSystem?.ClearTasks();
     this.stats.stepMs = performance.now() - t0;
     this.stats.steps++;
-  }
-
-  /** read transforms of all non-static bodies (after the last step of a frame, for rendering) */
-  refreshKinematic(rec: BodyRec): void {
-    const b2 = this.b2;
-    const p = b2.b2Body_GetPosition(rec.id);
-    const q = b2.b2Body_GetRotation(rec.id);
-    const o = 4 * rec.index;
-    this.xf[o] = p.x;
-    this.xf[o + 1] = p.y;
-    this.xf[o + 2] = q.c;
-    this.xf[o + 3] = q.s;
-    p.delete();
-    q.delete();
   }
 
   /** world point -> body local point using the cached transform */
