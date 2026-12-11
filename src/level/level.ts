@@ -198,6 +198,13 @@ export const LAUNCH_PADS: { planet: PlanetName; angle: number; to: PlanetName; s
   // the tomato's east side to the gum planet, and back
   { planet: 'tomato', angle: 0.12, to: 'gum', speed: 20 },
   { planet: 'gum', angle: Math.PI + 0.32, to: 'tomato', speed: 20 },
+  // the materials showcase in the west: seasons <-> lab <-> atelier <-> frost peak
+  { planet: 'weather', angle: -2.98, to: 'lab', speed: 20 },
+  { planet: 'lab', angle: 0.16, to: 'weather', speed: 20 },
+  { planet: 'lab', angle: 1.7, to: 'atelier', speed: 20 },
+  { planet: 'atelier', angle: -1.46, to: 'lab', speed: 20 },
+  { planet: 'atelier', angle: 1.46, to: 'peak', speed: 20 },
+  { planet: 'peak', angle: -1.68, to: 'atelier', speed: 20 },
 ];
 
 export interface JellyDef {
@@ -209,10 +216,12 @@ export interface JellyDef {
   outfit: 'none' | 'sunglasses' | 'ring' | 'swimsuit' | 'goggles';
 }
 
-export type PlanetName = 'orange' | 'tomato' | 'escher' | 'ocean' | 'dam' | 'volcano' | 'weather' | 'bubble' | 'gum';
+export type PlanetName = 'orange' | 'tomato' | 'escher' | 'ocean' | 'dam' | 'volcano' | 'weather' | 'bubble' | 'gum'
+  | 'lab' | 'atelier' | 'peak';
 
 /** particle systems, one per region (the orange and the tomato share one) */
-export type RegionName = 'hub' | 'escher' | 'ocean' | 'dam' | 'volcano' | 'weather' | 'bubble' | 'gum';
+export type RegionName = 'hub' | 'escher' | 'ocean' | 'dam' | 'volcano' | 'weather' | 'bubble' | 'gum'
+  | 'lab' | 'mercury' | 'atelier' | 'peak';
 
 export const WARPS: { name: PlanetName; label: string; angle: number }[] = [
   { name: 'orange', label: 'Orange', angle: Math.PI / 2 + 0.25 },
@@ -224,4 +233,7 @@ export const WARPS: { name: PlanetName; label: string; angle: number }[] = [
   { name: 'weather', label: 'Seasons', angle: 0.62 },
   { name: 'bubble', label: 'Bubbles', angle: Math.PI / 2 - 0.05 },
   { name: 'gum', label: 'Gum', angle: Math.PI / 2 - 0.3 },
+  { name: 'lab', label: 'Lab', angle: 0.45 },
+  { name: 'atelier', label: 'Atelier', angle: 0.75 },
+  { name: 'peak', label: 'Frost peak', angle: 2.2 },
 ];

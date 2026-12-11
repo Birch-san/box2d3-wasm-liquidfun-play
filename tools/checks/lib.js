@@ -12,7 +12,7 @@ const which = () => { let best = '', bd = 1e9; for (const [n, p] of Object.entri
  * the frame loop is stopped, so the view never culls the particle systems: run the one of the planet's
  * region (its gum, mud, foam act on her) and pause the others
  */
-const regionOn = (name) => { const p = P[name]; const sys = g.systemAt(p.cx, p.cy); for (const s of g.systemList) s.setPaused(s !== sys); };
+const regionOn = (name) => { const p = P[name]; const sys = g.systemAt(p.cx, p.cy); for (const s of g.systemList) s.setPaused(s !== sys && !(s !== g.systems.hub && s.contains(p.cx, p.cy, 0))); };
 /** drop her on a planet at an angle (from above the tallest feature: warps land just above the outline) */
 const drop = (name, a, settle = 55) => { regionOn(name); g.warp(name, a); const p = P[name]; const r = p.surface(a) + 4.2; w.teleport(p.cx + Math.cos(a) * r, p.cy + Math.sin(a) * r); step(settle); };
 const out = [];

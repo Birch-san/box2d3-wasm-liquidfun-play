@@ -13,6 +13,9 @@ import { rng, TAU } from '../math';
 import { buildVolcano, buildWeather, type VolcanoInfo, type WeatherInfo } from './buildWorlds';
 import { buildBubble, type BubbleInfo } from './buildBubble';
 import { buildGum, type GumInfo } from './buildGum';
+import { buildLab, type LabInfo } from './buildLab';
+import { buildAtelier, type AtelierInfo } from './buildAtelier';
+import { buildPeak, type PeakInfo } from './buildPeak';
 
 export interface PlanetInfo {
   name: PlanetName;
@@ -112,6 +115,10 @@ export interface Level {
   weather: WeatherInfo;
   bubble: BubbleInfo;
   gum: GumInfo;
+  /** the materials showcase planets in the west */
+  lab: LabInfo;
+  atelier: AtelierInfo;
+  peak: PeakInfo;
   staticMesh: MeshBuilder;
   /** drawn after the bodies (front decorations) */
   frontMesh: MeshBuilder;
@@ -955,10 +962,16 @@ export function buildLevel(physics: Physics, systems: Record<RegionName, Particl
   level.volcano = volcanoInfo;
   level.weather = weatherInfo;
   level.bubble = bubbleInfo;
+  // the materials showcase in the west (their particle groups are created by src/lab.ts, atelier.ts, peak.ts)
+  const matCtx = { ...worldCtx, systems: { lab: systems.lab, mercury: systems.mercury, atelier: systems.atelier, peak: systems.peak } };
+  level.lab = buildLab(matCtx);
+  level.atelier = buildAtelier(matCtx);
+  level.peak = buildPeak(matCtx);
 
   // ----------------------------------------------------------------------------- launch pads
   const planets: Record<PlanetName, PlanetInfo> = {
     orange, tomato, escher, ocean, dam, volcano: volcanoInfo.planet, weather: weatherInfo.planet, bubble: bubbleInfo.planet, gum: gumInfo.planet,
+    lab: level.lab.planet, atelier: level.atelier.planet, peak: level.peak.planet,
   };
   const pads: LaunchPad[] = [];
   for (const def of LAUNCH_PADS) {

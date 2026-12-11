@@ -115,9 +115,33 @@ soundtrack synthesised in an AudioWorklet.
   and both halves dangle. Aboard, `A`/`D` sail it (an enchanted sail, a modest thrust) along the sea,
   under the sea arch to the far shore of the island and back; it heels gently, rights itself, leaves
   a wake of ripples and beaches softly. *Re-moor boat* in the top bar puts it back.
+- **The materials showcase**: three planets in the far west (springboard from the seasons planet's west
+  side), ten more materials, each its own particle recipe (see *Materials showcase* below):
+  - **The alchemist's lab** ⚗️: a crucible on a burner pours **liquid gold** into a quench basin, where it
+    freezes into gold nuggets and the water flashes into **steam** that rises into a frosted glass dome,
+    condenses and drips back (a water cycle); a bog bubbles **methane** that a torch (lit with the wand)
+    or the burner sets alight, the fire running through the cloud; a dish of **mercury** that beads,
+    merges and splits, with steel bolts floating on it, and a density column of mercury, water and
+    **oil**.
+  - **The toy atelier** 🎨: three vats of thick **paint** on stands (red, yellow, blue: they mix where they
+    meet; E at a vat picks its colour and the wand's water spell sprays it here), a splat canvas, a pen of
+    **rubber** balls and blocks she bounces off, and a **spring** hammock beside an elastic bridge.
+  - **The frost peak** 🏔️: a **gravel** scree on a mountain's flank that holds until shoved and then
+    avalanches (a rockfall tops it up), and **snow** that falls from clouds, gusts in the mountain wind,
+    takes her footprints, slows her a little and packs into snowballs under the pull spell.
 
-The splashy water, paint, honey, sand, foam, mud, gum and jellies are particles; the sea around the beach
-planet is analytic buoyancy. The HUD says so too.
+The splashy water, paint, honey, sand, foam, mud, gum, jellies and the showcase's ten materials are
+particles; the sea around the beach planet is analytic buoyancy. The HUD says so too.
+
+![liquid gold poured into the quench basin under the cold dome](docs/screenshots/lab-gold-pour.jpg)
+
+![the density column: mercury, water and oil](docs/screenshots/lab-density-column.jpg)
+
+![methane from the bog catching fire at the torch](docs/screenshots/lab-methane-ignites.jpg)
+
+![thick paint mixing on the splat canvas](docs/screenshots/atelier-paint-mixing.jpg)
+
+![snow on the frost peak, with her footprints](docs/screenshots/peak-snow-footprints.jpg)
 
 ![swimming in the foam with the rubber ducks](docs/screenshots/swimming-in-foam-ducks.jpg)
 
@@ -138,7 +162,10 @@ planet is analytic buoyancy. The HUD says so too.
 | hold left mouse | magic: attract water, sand, jellies and light objects to the cursor |
 | right mouse / shift + left | repel |
 | `F` | conjure a splash of water at the cursor (finite lifetime); hold it for a stream |
-| `E` | use what is in reach (a prompt shows it): dam lever, untie the boat at its mooring post · `R` refill the dam |
+| `E` | use what is in reach (a prompt shows it): dam lever, untie the boat at its mooring post, tip the lab's crucible, light or put out its torch, pick an atelier vat's paint colour · `R` refill the dam |
+| cast at the lab's torch | lights it (the water spell puts it out) |
+| water spell on the atelier | sprays the picked paint colour instead of water (a smaller spray) |
+| hold pull on the snow | gathers it; once enough is packed under the cursor it becomes a snowball (pull carries it, push throws it) |
 | `A`/`D` aboard the boat | sail (jump to get off) |
 | wheel | zoom |
 | `H` | stats (fps, what limits it, input latency, CPU per frame, GPU busy, render scale, audio latency, physics ms, particle count, GPU pass timings, JS heap growth); also the *Stats* button, and *Show stats* in the threads dialog |
@@ -184,7 +211,9 @@ line (`touch→frame`), so a tester on a phone can report it.
 The top bar has a speaker button (sound on / off), the **threads** button, **🧭 Quick travel** (a
 dialog of big buttons, one per planet, with an emoji each; the nearest planet is outlined), the
 context buttons (*Open/close dam* and *Refill dam* only while the dam planet is the nearest planet,
-*Re-moor boat* only while the beach planet is), *Reset all*, *Stats* and settings (frame-rate cap, physics rate, particle quality, worker
+*Re-moor boat* only while the beach planet is; *Refill lab* on the lab, *🎨 Paint: red/yellow/blue* (the
+colour the water spell sprays) and *Reset toys & paint* on the atelier, *Reset snow & scree* on the frost
+peak), *Reset all*, *Stats* and settings (frame-rate cap, physics rate, particle quality, worker
 threads, build flavour, camera turn speed, character skin, resolution (adaptive or fixed), the GPU
 frame-queue guard, volume; the sound's state, key and tuning
 are shown there too).
@@ -298,9 +327,62 @@ is zero):
 | foam | bubble-bath planet | a fraction of the gravity and air drag (light, fluffy); under the tub's still-water line it rises instead, so it floats on the bath water |
 | mud | seasons planet | a little more than the gravity, and drag (heavy, sluggish); the wind barely moves it |
 | gum | gum planet | 1.7 times the gravity (what hangs sags and drips against its bonds); the wand grabs it with a stiff spring within 0.5 m of its tip |
+| material tables | the showcase planets | per material (`MAT_GRAVITY`, `MAT_DRAG`, `MAT_REST` in `materials.ts`): a gravity scale (an effective density inside one system: oil 0.55, water 1, liquid gold 1.7, mercury 2, steam -0.25, methane -0.1, flames -0.9), air drag, and a rest speed under which settled grains (weight > 0.4) are held by a strong drag: static friction, so a scree keeps its slope and snow keeps its footprints until shoved |
+| mountain wind | frost peak | a fifth wind cone, from just east of the summit down the west flank, gusting for a few seconds every 7–12 s: loose and falling snow drifts into the hollow at the foot; she leans into it |
+| galactic pull | far out | now fades out under any planet's field (`1 - falloff`): the showcase planets lie 80–100 m from the middle, inside the pull's start |
 
 With `G` (or `?debug=1`) the overlay also draws the wind cones and the sink while they are active, the
 trampoline's rest line and its current dip, the tub's still-water line and the mud wallow's brim.
+
+## Materials showcase
+
+Three planets in the far west (x < -65, beyond the older planets' field fade distances): **the
+alchemist's lab** at (-80, -45), **the toy atelier** at (-85, 0) and **the frost peak** at (-80, 45),
+reached by springboard: seasons ↔ lab ↔ atelier ↔ frost peak (all six routes land; quick travel too).
+Three planets rather than one or two: the ten materials need room (each apparatus needs 6–10 m of
+surface to read, and a planet's circumference is ~60 m less its springboards), the per-system
+strengths pull in different directions (gold wants a strong viscosity, mercury a surface tension that
+would make everything else bead, rubber and springs their own elastic and spring strengths, gravel and
+snow larger grains), and a region pauses as a whole, so a planet in view only runs its own few thousand
+particles. The themes group what interacts: heat, water and gases in the lab (gold boils water to
+steam, fire lights methane), toys in the atelier, cold and grit on the mountain.
+
+The library has one density and one set of strengths per particle system; the flags are per particle.
+So each material is a set of flags, a system chosen for its strengths, a gravity scale and drag in the
+field pass (`MAT_GRAVITY`, `MAT_DRAG`, `MAT_REST`), a material code in the colour's alpha byte (how it is
+drawn), and a little behaviour code (`src/lab.ts`, `src/atelier.ts`, `src/peak.ts`):
+
+| material | flags | system (strengths) | field pass | behaviour, look |
+|---|---|---|---|---|
+| **gravel** | powder | `peak`: radius 0.075 (larger grains than the 0.06 elsewhere), powder 0.5 | 1.3× gravity; held at rest below 0.75 m/s | a scree that holds its slope until her feet, a pound or the wand shove it, then avalanches (crunching, the sound follows the sliding grains); off-scree gravel wears away (a lifetime) and a rockfall at the top tops the scree up. Drawn as crisp angular stones (facets from each grain's colour jitter, a dark edge) |
+| **snow** | powder | `peak` | settled 0.6×, flakes 0.3× gravity with drag; held at rest below 0.45 m/s | falls from clouds (lifetimes), flakes join the snow when they land; her boots press it down and aside every step (footprints), it slows her (`Witch.snow`) and covers her boots (she sinks in); the mountain wind drifts it. Settled snow is opaque matter in the fluid pass, shaded matte white with blue shade and twinkling glints; flakes are crisp puffs |
+| snowballs | elastic, solid group | `peak` | (jelly code: the wand's pull is capped as for jellies) | the pull gathers snow under the cursor; 42+ grains for ~0.5 s become a snowball (the grains are destroyed, an elastic solid group created in their place), carried by the pull, thrown by the push; a hard stop bursts it back into flakes |
+| **mercury** | tensile | `mercury` (its own system): surface tension 0.6, density 3 | 2× gravity | beads, splits into mirror blobs when pulled and released, merges again; sinks through water; the steel bolts float on it (lighter than the system's density). Drawn in the jelly target and shaded as a mirror: the scene behind as its reflection, a sky-and-floor gradient from the surface normal, hard highlights |
+| **liquid gold** | viscous, tensile | `lab`: viscosity 0.9, surface tension 0.3 | 1.7× gravity, a little drag | poured from the crucible every 10–14 s (while less than its budget is in play; E pours now); where it touches water (the step's particle contacts, the lava → obsidian pattern) it freezes into a **nugget** (powder, lifetime) and the water flashes into steam; elsewhere it cools in the air (its heat kept in the colour's blue byte) and freezes too. Drawn in the lava range: emissive, its colour turns the composite's lava into flowing molten gold; nuggets are crisp metallic grains with glints. Molten gold bounces her out like lava |
+| **oil** | viscous | `mercury` (the density column) | 0.55× gravity, drag | floats on the water as a layer (the pressure that holds water up lifts the lighter oil through it); opaque matter, shaded nearly black and glossy with a thin-film rainbow sheen from its thickness, slope and a slow noise |
+| **methane** | none (water) | `lab` | -0.1× gravity, drag, a lifetime | bubbles from the bog's floor (bubble sprites under the water), rises through it, bloops at the surface, then drifts in a slow divergence-free swirl (velocities written in place), mostly invisible: a faint breathing shimmer. Within reach of a flame (the burner, the lit torch, molten gold) it becomes flame (a 1 s lifetime, rising fast) and the fire spreads to methane near the flames: a whoosh. (The library's `b2_repulsiveParticle` only pushes apart particles of *different groups*, so it does nothing for loose gas particles: the spreading is the swirl.) |
+| **paint** | viscous, colour mixing, adhesive | `atelier`: viscosity 0.5, adhesion 25, colour mixing 0.12 | — | three vats on stands (she walks under them), spouts top them up; the water spell sprays the picked colour here (`Particles.burstStyle`, at 0.4× the size), it sticks to the canvas, the pen and her boots and creeps off; colours mix where they meet. Paint out of the vats gets a lifetime (found from the expiration-time buffer, so it is only set once). Opaque matter, shaded as wet glossy paint |
+| **rubber** | elastic, solid group | `atelier`: elastic 0.7 | — | balls and blocks squash and spring back and push each other apart; she bounces off them (rubber particles under her feet while she comes down: back up at 0.75 of her speed, so the bounces die down; jump works on a toy), they boing when they stop short. Jelly target, shaded opaque and glossy, bigger splats for a smooth surface |
+| **steam** | water | `lab` | -0.25× gravity, strong drag, a lifetime | from water quenched by gold; rises into the cold glass dome over the basin, where it condenses (back to water | tensile, no lifetime) and drips into the basin: a water cycle; a cold tap keeps the basin's level. Drawn as soft mist puffs |
+| **springs** | spring (pairs), ends wall | `atelier`: spring 0.5 | — | a hammock whose spring pairs only join neighbours closer than a diameter (a square lattice without diagonals): it shears, sags and swings like a net; beside it an elastic bridge (triads) of the same span stays straight. The pairs are drawn as copper wires (the `pairs` buffer, read in place), brighter where stretched; a plucked hammock twangs |
+
+Not every material needs its own system: the lab's gold, steam, bog water and methane share one, so gold
+can boil the basin's water and the burner can light the bog's gas; mercury has its own because its
+surface tension would make every other liquid bead. Oil and water are in the mercury system so the column
+shows all three layers (particles of different systems do not interact). The showcase planets' look
+comes from region uniforms in the composite (`u_lab`, `u_atelier`, `u_peak`): the same opaque matter is
+oil in the lab, paint in the atelier and snow on the peak; the same soft bodies are mercury, rubber or
+snowballs. Snowballs reuse the last, unused jelly material code.
+
+![mercury split into beads by the wand; the steel bolts float on it](docs/screenshots/lab-mercury-beads.jpg)
+
+![rubber toys: she bounces off them](docs/screenshots/atelier-rubber-bounce.jpg)
+
+![the spring hammock and the elastic bridge](docs/screenshots/atelier-spring-and-elastic.jpg)
+
+![a snowball packed with the pull spell](docs/screenshots/peak-snowball.jpg)
+
+![a ground pound sets the scree sliding](docs/screenshots/peak-scree-avalanche.jpg)
 
 ## Mizuha's controller
 
@@ -358,7 +440,7 @@ or never "stand" on it. The kinematic bed is reliable and repeatable.
 ## Regions and pausing
 
 Each region has its own particle system (the orange and the tomato share the hub's): hub, waterfall,
-beach, dam, ember, seasons, bubble bath, gum. Particles of one system only interact with each other (and with every
+beach, dam, ember, seasons, bubble bath, gum, lab (two systems: `lab` and `mercury`), atelier, frost peak. Particles of one system only interact with each other (and with every
 body). A system whose region is far outside the camera's view for half a second is paused
 (`b2ParticleSystem_SetPaused`), and its field pass, contact hooks, uploads and draws are skipped; it
 resumes as soon as the region comes near the view. Lifetimes keep ageing while a system is paused, so
@@ -407,6 +489,16 @@ Output: worklet → master gain → a gentle compressor → speakers (plus a sof
   cursor, stretching gum (a narrow pulse with a jittered width, its pitch bending up with the stretch
   of the strands in view; snapping strands pop: a PWM note on a chord tone springing down a ninth and
   a click), and a soft ambient pad. Jawbreakers clack (a bright, stiff Karplus-Strong tick).
+- *The materials showcase* (`src/audio/materialSounds.ts`, from the same three families, no new beds):
+  footsteps that crunch on gravel (crackle in a mid band over a dull knock), squeak on snow (a narrow
+  rising band with fine crackle), tick on the lab's glass tiles and thud on rubber; the mountain wind's
+  gusts (a long noise band sweeping up and back), sliding scree (grit, a rumble under a big slide), a
+  snowball packed (a squeaky crunch and a chime on the third and fifth) or bursting (a dull pumf); gold
+  hissing into water (high noise with a sizzle), drips under the cold dome (pentatonic plucks), bog
+  bloops (a round pulse gliding up), methane whooshing alight (a sweep up from a thump), the torch;
+  mercury's metallic plinks (bright, stiff Karplus-Strong pairs on high chord tones); rubber boings (a
+  pulse that drops and wobbles, higher for a harder bounce), paint splats and a chime per picked colour,
+  the spring hammock's twang (a low string), and a rising arpeggio for a refill.
 
 Positional: gain falls off with the distance from the middle of the view, the pan follows the
 position across the rotated view; falling meteors' whooshes follow their meteor (voice tags). Rate
@@ -414,7 +506,7 @@ limits per sound kind keep busy moments (rain, splashes, the waterfall's plunge 
 
 **Music.** Every planet has a key: the hub C major (ionian), the waterfall D dorian, the beach G
 mixolydian, the dam A aeolian, the ember planet E phrygian, the seasons F lydian, the bubble bath
-B♭ major, the gum planet D major. Event sounds take their pitches from it: successive jumps and pumped trampoline bounces climb
+B♭ major, the gum planet D major, the lab E dorian, the atelier F major, the frost peak A lydian. Event sounds take their pitches from it: successive jumps and pumped trampoline bounces climb
 the tonic arpeggio (1, 3, 5, 8, ...), a landing after a run of hops resolves to the tonic, raindrops
 and drips are soft plucks on the pentatonic degrees (no semitone clashes), the springboard glides up
 an octave and a fifth (3:1), the rope snaps on the dominant, the untie falls a fifth to the tonic, a
@@ -538,6 +630,20 @@ steady state after a 40 s warm-up, the sound running (`node tools/checks/measure
 | seasons planet | 517 / 673 | 534 / 717 |
 | bubble-bath planet | 259 / 434 | 257 / 434 |
 | gum planet | 496 / 687 | 484 / 666 |
+| lab (materials round) | 350–578 / 735–975 | – |
+| atelier (materials round) | 237–350 / 423–557 | – |
+| frost peak (materials round) | 240–264 / 451–477 | – |
+
+Materials round (deluxe, the same tool, with another agent's checks loading the machine): the original
+code and this round's measured back to back in one session, game / everything per frame: orange
+521 / 763 before, 530 / 763 after; seasons planet 383 / 801 before, 390 / 806 after; gum planet
+446 / 721 before, 452 / 711 after. The showcase planets' ranges above span several runs: what varies is
+their neighbours in view (the lab sees the seasons planet's rain, whose emitters' `Math.random` is
+~170 B) and the meteor shower's random impacts. Two regressions were found and fixed on the way: the
+frost peak stored a small integer into her snow factor every step while paused, which made V8 box her
+controller's doubles (~150 B per frame on every other planet), and three more planets made the HUD's
+nearest-planet scan (`Math.hypot` per planet) allocate more; the lab's flames passed doubles to a
+helper (now a register) and its bubbles drew from the seeded generator (now `Math.random`).
 
 "Game" is what the sampled stacks attribute to the game's bundle; "everything" adds the box2d3-wasm
 glue (65–75 B: embind handles) and the browser's own. So **~0.45–0.75 KB per frame in all**, sound
@@ -725,6 +831,16 @@ it; at the dam the wide view now keeps the waterfall's system running too):
 | bubble-bath planet | 1.5k | 2.0 ms (2.2) | 2.0 ms (2.2) |
 | gum planet (~2k particles, ~1–2k bonds) | 2.0k | 2.9 ms (3.6) | 2.9 ms (3.6) |
 | everything running (`?nopause=1`) | 24.4k | 8.0 ms (8.5) | 15.6 ms (16.8) |
+| lab (lab + mercury, the seasons planet's rain in view) | 4.2k | 3.2 ms (3.5) | 4.6 ms (4.8) |
+| atelier | 4.3k | 2.7 ms (2.8) | 4.6 ms (5.3) |
+| frost peak | 1.3k | 0.8 ms (0.9) | 0.9 ms (1.0) |
+
+Materials round (the three showcase rows above, measured with another agent's checks running on the
+same machine, load average 4–8): every area at 60 fps in both builds; field pass 0.32 / 0.42 / 0.11 ms
+on the lab / atelier / peak. The field pass's material tables (three lookups per particle and the
+galactic fade) cost a little everywhere: in the same session the original code measured 1.02 ms at
+the orange and 0.75 ms on the seasons planet, this round 1.26 and 0.87 ms (the step itself within the
+noise: 4.0 / 4.8 ms before, 4.8 / 4.2 ms after). The wasm heap never grew.
 
 Every row ran at 60 fps except compat with everything running (24.4k particles, 2.4k more than last
 round): its step plus the field pass no longer fit in a 60 Hz frame and it fell to 19 fps
@@ -775,12 +891,23 @@ lot more CPU, hence the default. With the loop paused (or the tab hidden) the wh
 - `b2_moverJoint` is not used (see `src/physics/character.ts`): it clamps its force per world axis,
   which cannot drive "along the tangent, normal free" under rotating gravity; the tangential drive is
   an equivalent force-limited impulse. The pogo joint is Box2D's.
+- The materials showcase: her ground ray and pogo joint see shapes, not particles, so the rubber
+  bounce, the footprints in the snow and the slowdown in it are scripted from the particles around her
+  feet (the toys still push her physically). The mercury system has one density for all its particles,
+  so the steel bolts would float on its water and oil too (they sit in the dish, which holds only
+  mercury). Some steam escapes the cold dome on the crucible's side (the pour needs that opening) and
+  simply expires. `b2_repulsiveParticle` was not used for the methane: the library only applies it
+  between particles of different groups, so loose gas particles would not feel it.
 - Buoyancy uses `b2Shape_ApplyBuoyancyWithGravity` with the local field (the world gravity stays
   zero; `b2Shape_ApplyBuoyancy` would use the world gravity).
 
 ## box2d3-wasm features used
 
-Particles (LiquidFun for v3): water, tensile, viscous, powder, colour mixing and elastic particles,
+Particles (LiquidFun for v3): water, tensile, viscous, powder, colour mixing, elastic, spring and wall
+particles (the spring hammock's pairs, read in place from the `pairs` buffer, and the elastic bridge's
+triads), `b2ParticleSystem_MarkVelocitiesDirty` (footprints and methane drift write velocities in
+place), the expiration-time buffer (stray particles get a lifetime once), group destruction and
+creation at runtime (snowballs),
 solid particle groups, lifetimes with destroy-by-age, several systems in one world (with their own
 density: the bubble bath's is light), gum (`b2_gumParticle`: plastic bonds that break and re-form,
 `gumStrength`, `gumBreakStretch`, `gumPlasticity`, the bonds read in place for drawing) and adhesion
@@ -812,19 +939,32 @@ the particle–body contacts of the step for splash sounds (particles moving fas
     last-resort unstick fired twice, both in the mud on the seasons planet; walking through the gum
     puddles from either side and after standing in them for 5 s she always moves 5 m or more in 3 s.
     (Round 2: 0 traps in 1006 tests; the committed version before that round's fix had 7 traps on the
-    beach planet's hill.)
+    beach planet's hill.) Materials round: 1536 tests on all twelve planets; 0 traps on the lab,
+    atelier and frost peak (106 each). The first sweep found a near-trap on the lab: a drop onto the
+    open density column landed her inside the tank (jump 0.05 m, the other way 0.7 m); the column now
+    has a lid and the lab sweeps clean (its "blocked but escapable" spots are the bog, the gold basin
+    and the column, which she jumps over). In the full sweep one spot under the gum planet's wafer
+    ledge counted as a trap (1.42 rad, with gum blobs dripping on her); swept again alone, the gum
+    planet had 0 traps (its code and its field pass branch are unchanged, and the blobs' state depends
+    on the time the sweep reaches it).
+    The atelier's paint vats stand on legs above her head (she walks under them) and its easel lets her
+    through (like the trees' trunks): the first atelier sweep had ten blocked spots at sunken vats.
   - `jumps` — standing, left and right jumps from every 0.2 rad of every planet; reports those that
     end on another planet (only the springboards and the tomato's stalk should do that). Result this
     round: none on the beach, dam, waterfall, ember, seasons, bubble-bath (the trampoline included:
     unpumped bounces die down) and gum planets; on the orange and the tomato only running jumps
     towards the tomato's stalk (the launch point) cross over (6 of 78 and 12 of 84). Mizuha's own gravity
     samples favour the planet she last stood on by 2.6 m (hysteresis), so a jump under the tomato's
-    body no longer hands her over.
+    body no longer hands her over. Materials round: 0 on the lab (83 jumps), atelier (67) and frost peak
+    (93; its summit stands 4.6 m up, inside the 9.5 m full-strength shell); the other planets as above,
+    except one running jump on the waterfall planet that ended on the ember planet in the full sweep
+    (not reproduced when the waterfall planet was swept alone; its code is unchanged).
   - `pads` — every springboard route, both ways (the tomato ↔ bubble-bath and tomato ↔ gum routes
     included). Result: all 14 land where they should, except that the ember planet → orange flight
     overshot onto the beach planet in one of three runs (the check starts from whatever state the
     running game is in, so it is not fully deterministic there; possibly a meteor's shove; the
-    committed version landed on the orange in its one run).
+    committed version landed on the orange in its one run). Materials round: all 20 routes land,
+    the six new ones included (seasons ↔ lab ↔ atelier ↔ frost peak).
   - `boat` — mooring rope tension, snapping by each method, untying, a voyage, re-mooring.
   - `turn` — turning round: from full speed and from a walk, both ways, on several planets; the time
     to walking speed and full speed the new way, how long the skid pose showed, when her facing turned.
@@ -852,7 +992,8 @@ the particle–body contacts of the step for splash sounds (particles moving fas
 
 ## Adding a planet
 
-The bubble-bath and gum planets are the templates:
+The bubble-bath and gum planets are the templates (the materials showcase keeps its planets' data in
+`labLevel.ts` and builds them in their own files, with only small entries in the shared registries):
 1. `src/level/level.ts`: its data (`LEVEL.<name>`: position, radius, gravity, features), its springboard
    routes in `LAUNCH_PADS` (both ways), a `WARPS` entry, the names in `PlanetName` and `RegionName`,
    particle budgets in `LEVEL.budget`.
@@ -883,6 +1024,9 @@ src/volcano.ts         ember planet: meteor shower state machine, lava, steam, o
 src/weather.ts         seasons planet: tree characters, wind and sink fields, rain, fruit, leaves, muddy rain
 src/bubble.ts          bubble-bath planet: trampoline model and bed, tub upkeep, soap bubbles
 src/gum.ts             gum planet: ledge blobs, jawbreakers, stray gum, strands, creak / snap measures
+src/lab.ts             the lab: the gold pour and quench, steam and the cold dome, methane, fire, the torch, mercury
+src/atelier.ts         the atelier: paint vats and spray, rubber bounces and boings, the spring hammock's wires
+src/peak.ts            the frost peak: wind gusts, footprints, snowballs, the scree and its rockfall, snowflakes
 src/audio/             sound: engine (context, unlock, event channel), worklet (the synth), director
                        (game -> notes, beds, placement), music (keys, just intonation, pivots), events
 src/boat.ts            mooring rope tension and snapping, untie, sailing, re-mooring
@@ -891,6 +1035,10 @@ src/level/build.ts     builds bodies, particles, fields and meshes from it
 src/level/buildWorlds.ts  the ember and seasons planets' terrain, trees, pools, mud and emitters
 src/level/buildBubble.ts  the bubble-bath planet: tiles, tub, tap, trampoline pit and bed, ducks
 src/level/buildGum.ts     the gum planet: candy terrain, puddles, wafer ledge, gumball machine
+src/level/labLevel.ts     the materials showcase as data (positions, apparatus, budgets)
+src/level/materialsKit.ts its build helpers (local frames, basins, fills)
+src/level/buildLab.ts, buildAtelier.ts, buildPeak.ts   the three showcase planets
+src/audio/materialSounds.ts  the showcase's sounds
 src/physics/*          box2d loader, world/bodies, gravity fields, particles, character, wasm memory access
 src/render/gpuGate.ts  GPU frame-queue guard (progress markers)
 src/render/*           renderer passes, batches, shaders, art atlas, character animation, effects

@@ -81,7 +81,7 @@ export class Hud {
     const moor = el('button', 'ctx', bar, 'Re-moor boat');
     moor.title = 'Put the beach boat back at its post, rope and all';
     moor.addEventListener('click', () => game.boat.remoor());
-    this.contextButtons = [[dam, 'dam'], [refill, 'dam'], [moor, 'ocean']];
+    this.contextButtons = [[dam, 'dam'], [refill, 'dam'], [moor, 'ocean'], ...this.materialButtons(bar)];
     for (const [b] of this.contextButtons) b.style.display = 'none';
     const reset = el('button', '', bar, 'Reset all');
     reset.addEventListener('click', () => location.reload());
@@ -240,6 +240,26 @@ export class Hud {
   }
 
   private dialog: HTMLDivElement | null = null;
+  /** the materials showcase's context buttons: refills, and the atelier's paint colour */
+  private materialButtons(bar: HTMLElement): [HTMLElement, PlanetName][] {
+    const game = this.game;
+    const lab = el('button', 'ctx', bar, 'Refill lab');
+    lab.title = 'Refill the crucible, the basin, the bog and the mercury';
+    lab.addEventListener('click', () => game.lab.reset());
+    const paint = el('button', 'ctx', bar, game.atelier.paintLabel());
+    paint.title = 'The colour the water spell sprays here (or E at a vat)';
+    paint.addEventListener('click', () => {
+      game.atelier.setPaint((game.atelier.paint + 1) % 3);
+      paint.textContent = game.atelier.paintLabel();
+    });
+    game.atelier.onPaint = () => { paint.textContent = game.atelier.paintLabel(); };
+    const toys = el('button', 'ctx', bar, 'Reset toys & paint');
+    toys.addEventListener('click', () => game.atelier.reset());
+    const snow = el('button', 'ctx', bar, 'Reset snow & scree');
+    snow.addEventListener('click', () => game.peak.reset());
+    return [[lab, 'lab'], [paint, 'atelier'], [toys, 'atelier'], [snow, 'peak']];
+  }
+
   /** bar buttons shown only while their planet is the nearest */
   private contextButtons: [HTMLElement, PlanetName][] = [];
   private nearest: PlanetName | '' = '';
@@ -254,7 +274,8 @@ export class Hud {
     const x = g.witch.x, y = g.witch.y;
     for (let i = 0; i < this.planetList.length; i++) {
       const [name, p] = this.planetList[i];
-      const d = Math.hypot(x - p.cx, y - p.cy) - p.radius;
+      const dx = x - p.cx, dy = y - p.cy;
+      const d = Math.sqrt(dx * dx + dy * dy) - p.radius; // (not Math.hypot: it boxes its result here)
       if (d < bestD) { bestD = d; best = name; }
     }
     return best;
@@ -263,6 +284,7 @@ export class Hud {
   private static readonly TRAVEL_EMOJI: Partial<Record<PlanetName, string>> = {
     orange: '🍊', tomato: '🍅', escher: '🏞️', ocean: '🏖️', dam: '🌊',
     volcano: '☄️', weather: '🍁', bubble: '🫧', gum: '🍬',
+    lab: '⚗️', atelier: '🎨', peak: '🏔️',
   };
 
   /** quick travel: every planet as a big button in a closeable dialog */

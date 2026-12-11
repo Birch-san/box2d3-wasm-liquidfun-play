@@ -72,6 +72,12 @@ export interface SystemOptions {
   gumBreakStretch?: number;
   gumPlasticity?: number;
   adhesionStrength?: number;
+  /** the materials showcase: rubber (elastic), spring nets, gravel and snow (powder), paint mixing */
+  elasticStrength?: number;
+  springStrength?: number;
+  powderStrength?: number;
+  colorMixingStrength?: number;
+  ejectionStrength?: number;
 }
 
 export class Particles {
@@ -109,6 +115,14 @@ export class Particles {
   /** int32 index of the gum bonds (5 words each: a, b, flags, strength, rest length bits) and their count */
   gumBonds = 0;
   gumBondCount = 0;
+  /**
+   * with trackLifetimes: the int32 index of the expiration times (> 0: the particle has a lifetime), so a
+   * scan can give stray particles a lifetime once; and the spring pairs (5 words each, as the gum bonds)
+   */
+  trackLifetimes = false;
+  expirations = 0;
+  pairs = 0;
+  pairCount = 0;
 
   readonly emitters: Emitter[] = [];
   /** int32 output block of b2ParticleSystem_GetBufferOffsets (malloc'ed once) */
@@ -126,6 +140,13 @@ export class Particles {
   readonly conjured = new Float64Array(1);
   readonly flags;
   createdTotal = 0;
+  /**
+   * what the wand's water spell conjures in this system (the atelier sprays paint): colour bytes, the
+   * material code and the flags (-1: water | tensile)
+   */
+  readonly burstStyle = new Float64Array([70, 170, 255, 255, -1]);
+  /** conjured bursts and streams are this many times the usual size here */
+  burstScale = 1;
 
   constructor(private readonly physics: Physics, o: SystemOptions) {
     const b2 = physics.b2;
@@ -143,15 +164,15 @@ export class Particles {
     def.dampingStrength = o.dampingStrength ?? 0.6;
     def.pressureStrength = o.pressureStrength ?? 0.06;
     def.viscousStrength = o.viscousStrength ?? 0.6;
-    def.powderStrength = 0.45;
-    def.elasticStrength = 0.35;
-    def.springStrength = 0.3;
+    def.powderStrength = o.powderStrength ?? 0.45;
+    def.elasticStrength = o.elasticStrength ?? 0.35;
+    def.springStrength = o.springStrength ?? 0.3;
     def.surfaceTensionPressureStrength = o.surfaceTension ?? 0.15;
     def.surfaceTensionNormalStrength = o.surfaceTension ?? 0.15;
     def.repulsiveStrength = o.repulsiveStrength ?? 1;
     def.staticPressureStrength = o.staticPressureStrength ?? 0.2;
-    def.colorMixingStrength = 0.15;
-    def.ejectionStrength = 0.5;
+    def.colorMixingStrength = o.colorMixingStrength ?? 0.15;
+    def.ejectionStrength = o.ejectionStrength ?? 0.5;
     def.destroyByAge = o.destroyByAge ?? false;
     def.lifetimeGranularity = 1 / 30;
     if (o.gumStrength !== undefined) def.gumStrength = o.gumStrength;
@@ -179,7 +200,7 @@ export class Particles {
   private readBuffers(mutableVelocities: boolean): void {
     const F = this.bufferFlag;
     const count = this.physics.b2.b2ParticleSystem_GetBufferOffsets(this.systemId, this.offsets,
-      mutableVelocities ? F.requestColors | F.mutableVelocities : F.requestColors);
+      (mutableVelocities ? F.requestColors | F.mutableVelocities : F.requestColors) | (this.trackLifetimes ? F.requestExpirationTimes : 0));
     const mem = this.physics.mem;
     mem.refresh();
     const i32 = mem.i32, o = this.offsets >> 2, S = this.slot;
@@ -191,6 +212,9 @@ export class Particles {
     this.weights = i32[o + S.weights] >> 2;
     this.gumBonds = i32[o + S.gumBonds] >> 2;
     this.gumBondCount = i32[o + S.gumBondCount];
+    this.expirations = i32[o + S.expirationTimes] >> 2;
+    this.pairs = i32[o + S.pairs] >> 2;
+    this.pairCount = i32[o + S.pairCount];
   }
 
   get iterationCount(): number {
@@ -256,6 +280,7 @@ export class Particles {
   }
 
   requestBurst(x: number, y: number, n: number): void {
+    n = Math.round(n * this.burstScale);
     this.conjured[0] += n;
     this.burstX = x;
     this.burstY = y;
@@ -331,7 +356,8 @@ export class Particles {
     if (this.burstPending > 0) {
       const n = this.burstPending;
       this.burstPending = 0;
-      const flags = this.flags.b2_waterParticle | this.flags.b2_tensileParticle;
+      const bs = this.burstStyle;
+      const flags = bs[4] >= 0 ? bs[4] : this.flags.b2_waterParticle | this.flags.b2_tensileParticle;
       for (let i = 0; i < n && count < headroom; i++) {
         const a = Math.random() * 6.283185307;
         const rr = Math.sqrt(Math.random()) * 0.9;
@@ -340,10 +366,10 @@ export class Particles {
         ea[1] = this.burstY + Math.sin(a) * rr;
         ea[2] = 0;
         ea[3] = 0;
-        ea[4] = 70;
-        ea[5] = 170;
-        ea[6] = 255;
-        ea[7] = 255;
+        ea[4] = bs[0];
+        ea[5] = bs[1];
+        ea[6] = bs[2];
+        ea[7] = bs[3];
         ea[8] = flags;
         ea[9] = 10 + Math.random() * 6;
         if (this.emitOne()) count++;
@@ -353,7 +379,7 @@ export class Particles {
     // velocities are written by the gravity pass (mutable)
     this.readBuffers(true);
     const mem = this.physics.mem;
-    this.physics.field.applyToParticles(mem.f32, this.positions, this.velocities, mem.u8, this.colors, this.count, mouse);
+    this.physics.field.applyToParticles(mem.f32, this.positions, this.velocities, mem.u8, this.colors, this.count, mouse, this.weights);
     if (this.splashPending) {
       this.splashPending = false;
       this.physics.field.splash(mem.f32, this.positions, this.velocities, this.count, this.splashX, this.splashY, this.splashRadius, this.splashSpeed);

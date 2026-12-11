@@ -22,7 +22,9 @@
 // counts, all in one tight loop over the zero-copy position/velocity/colour views.
 
 import { clock } from '../math';
-import { MAT_FOAM, MAT_GOO, MAT_GUM, MAT_JELLY0, MAT_JELLY_COUNT, MAT_LAVA, MAT_MUD, MAT_SAND, isWaterLike } from './materials';
+import {
+  MAT_DRAG, MAT_FOAM, MAT_GOO, MAT_GRAVITY, MAT_GUM, MAT_JELLY0, MAT_JELLY_COUNT, MAT_LAVA, MAT_MUD, MAT_REST, MAT_SAND, isWaterLike,
+} from './materials';
 
 // layout of one source in the flat array
 const CX = 0, CY = 1, R = 2, AX = 3, AY = 4, BX = 5, BY = 6, CR = 7, SMOOTH = 8, G0 = 9, INNER = 10, OUTER = 11,
@@ -39,7 +41,7 @@ export const enum Wind {
 const W_X = Wind.X, W_Y = Wind.Y, W_DX = Wind.DX, W_DY = Wind.DY, W_COS = Wind.COS, W_RANGE = Wind.RANGE,
   W_SPEED = Wind.SPEED, W_SWIRL = Wind.SWIRL, W_ON = Wind.ON, W_PX = Wind.PX, W_PY = Wind.PY;
 export const WIND_STRIDE = 11;
-const MAX_WINDS = 4;
+const MAX_WINDS = 6;
 /** how fast particles take on the wind's velocity (1/s) */
 const WIND_GRIP = 2.2;
 /** dominance length scale (m): how sharply the nearest planet takes over */
@@ -229,7 +231,7 @@ export class GravityField {
   /** evaluates the field at (at[0], at[1]) into gx, gy (and dominant). Allocation free. */
   sample(): void {
     const d = this.data, ev = this.ev;
-    let gx = 0, gy = 0, wsum = 0, best = 0;
+    let gx = 0, gy = 0, wsum = 0, best = 0, fmax = 0;
     this.dominant = -1;
     const home = this.home;
     for (let s = 0, o = 0; s < this.count; s++, o += STRIDE) {
@@ -242,6 +244,7 @@ export class GravityField {
       gx += w * (-nx * g - ny * sw);
       gy += w * (-ny * g + nx * sw);
       wsum += w;
+      if (f > fmax) fmax = f;
       if (w > best) {
         best = w;
         this.dominant = s;
@@ -257,7 +260,8 @@ export class GravityField {
       const r = Math.sqrt(r2);
       let t = (r - GALACTIC_INNER) / (GALACTIC_OUTER - GALACTIC_INNER);
       t = t > 1 ? 1 : t;
-      const g = GALACTIC_G * t * t * (3 - 2 * t) / r;
+      // (only between the planets: under a planet's field it fades out, for the far planets in the west)
+      const g = GALACTIC_G * t * t * (3 - 2 * t) * (1 - fmax) / r;
       gx -= x * g;
       gy -= y * g;
     }
@@ -387,7 +391,7 @@ export class GravityField {
    * fresh from this step (b2ParticleSystem_GetBufferOffsets).
    */
   applyToParticles(f32: Float32Array, positions: number, velocities: number, u8: Uint8Array, colors: number, count: number,
-    mouse: Attractor): void {
+    mouse: Attractor, weights = 0): void {
     const dt = clock[1];
     const t0 = performance.now();
     const d = this.data, ev = this.ev, at = this.at;
@@ -421,7 +425,7 @@ export class GravityField {
       let gx = 0, gy = 0, drag = 0, wsum = 0;
       // the dominance weights only matter where two fields overlap: the first contribution is kept
       // unweighted (h1, f1) and only weighted (one exp) when a second source shows up
-      let contributions = 0, h1 = 0, f1 = 0;
+      let contributions = 0, h1 = 0, f1 = 0, fmax = 0;
 
       for (let s = 0, o = 0; s < n; s++, o += STRIDE) {
         // cheap bounding-circle rejection inline, before the (non-trivial) distance field
@@ -430,6 +434,7 @@ export class GravityField {
         if (!this.evaluate(o)) continue;
         counts[s]++;
         const nx = ev[0], ny = ev[1], h = ev[2], f = ev[3];
+        if (f > fmax) fmax = f;
         let g = d[o + G0] * f;
         let tx = 0, ty = 0;
         const ocean = d[o + OCEAN];
@@ -515,7 +520,7 @@ export class GravityField {
         const r = Math.sqrt(r2);
         let t = (r - GALACTIC_INNER) / (GALACTIC_OUTER - GALACTIC_INNER);
         t = t > 1 ? 1 : t;
-        const g = GALACTIC_G * t * t * (3 - 2 * t) / r;
+        const g = GALACTIC_G * t * t * (3 - 2 * t) * (1 - fmax) / r;
         gx -= x * g;
         gy -= y * g;
       }
@@ -544,6 +549,16 @@ export class GravityField {
         // gum: heavy for its bonds, so what hangs sags and drips in strings
         gx *= 1.7;
         gy *= 1.7;
+      } else {
+        // the materials showcase: effective density (a gravity scale: oil floats on water, mercury and
+        // gold sink, gases rise), air drag, and static friction for settled grains (a pile, weight above
+        // REST_WEIGHT, moving slower than its rest speed is held: gravel keeps its slope until shoved)
+        const k = MAT_GRAVITY[mat];
+        gx *= k;
+        gy *= k;
+        drag += MAT_DRAG[mat];
+        const rest = MAT_REST[mat];
+        if (rest > 0 && weights > 0 && vx * vx + vy * vy < rest * rest && f32[weights + i] > REST_WEIGHT) drag += REST_DRAG;
       }
 
       let wsx = 0, wsy = 0, windHit = false;
@@ -717,6 +732,9 @@ export function oceanWaves(): void {
   WAVE[2] = h;
 }
 
+/** static friction of settled grains (MAT_REST): drag (1/s) and the particle weight that counts as a pile */
+const REST_DRAG = 40;
+const REST_WEIGHT = 0.4;
 /** the wand's reach on gum (m): it grabs a handful, not the whole puddle */
 const GUM_GRAB = 0.5;
 const GALACTIC_INNER = 80;

@@ -298,7 +298,8 @@ void main() {
   o0 = vec4(v_col * w, w);
   // green: lava (composited emissive instead of as water); blue: opaque matter (bubble foam 248, mud 242)
   float lava = v_mat < 240.0 && v_mat >= 236.0 ? 1.0 : 0.0;
-  float opaque = v_mat == 248.0 || v_mat == 242.0 || v_mat == 244.0 ? 1.0 : 0.0;
+  // (and the materials showcase's oil 241 and thick paint 243: shaded by where they are, see COMPOSITE_FS)
+  float opaque = v_mat == 248.0 || v_mat == 242.0 || v_mat == 244.0 || v_mat == 241.0 || v_mat == 243.0 || v_mat == 240.0 ? 1.0 : 0.0;
   o1 = vec4(v_foam * w, lava * w, opaque * w, w);
 }`;
 
@@ -318,6 +319,66 @@ void main() {
     float a = smoothstep(1.0, 0.3, abs(v_q.x)) * smoothstep(1.0, 0.6, abs(v_q.y)) * (0.45 + 0.35 * (v_q.y * -0.5 + 0.5));
     if (a <= 0.01) discard;
     o = vec4(vec3(0.72, 0.85, 1.0) * a, a * 0.85);
+    return;
+  }
+  if (v_mat >= 232.0) {
+    // snow (233) and snowballs (234): soft overlapping puffs, blue-white shading, ambient occlusion
+    // from the weight, and glints that twinkle (keyed on the grain's colour jitter)
+    float a = smoothstep(1.0, 0.3, r);
+    a *= a * (3.0 - 2.0 * a);
+    if (a <= 0.01) discard;
+    float ao = 1.04 - 0.2 * clamp(v_weight - 0.5, 0.0, 1.5);
+    float lit = 0.92 + 0.12 * dot(normalize(v_q + vec2(0.001)), vec2(-0.6, 0.8)) * (1.0 - r);
+    vec3 c = v_col * ao * lit * mix(vec3(0.86, 0.91, 1.0), vec3(1.0), smoothstep(0.9, 0.2, r));
+    float seed = hash12(v_col.rb * 255.0 + 7.0);
+    float tw = sin(u_time * (2.0 + seed * 5.0) + seed * 40.0);
+    float star = smoothstep(0.92, 1.0, tw) * step(0.55, seed) * smoothstep(0.45, 0.0, r);
+    c += vec3(1.0) * star * 0.9;
+    if (v_mat == 234.0) c *= 0.97 + 0.06 * smoothstep(0.8, 0.0, r);
+    o = vec4(c * a, a);
+    return;
+  }
+  if (v_mat == 224.0) {
+    // gravel: an angular stone (its outline from the grain's own jitter), lit facets, a dark edge
+    float seed = hash12(v_col.rg * 255.0);
+    float ang = atan(v_q.y, v_q.x) + seed * 6.2831853;
+    float k = 5.0 + floor(seed * 3.0);
+    float facet = cos(3.14159265 / k) / cos(mod(ang, 6.2831853 / k) - 3.14159265 / k);
+    float edge = 0.86 * facet;
+    float a = smoothstep(edge, edge - 0.08, r);
+    if (a <= 0.0) discard;
+    float face = floor((ang / 6.2831853) * k);
+    float shadeF = 0.8 + 0.35 * hash12(vec2(face, seed * 91.0));
+    float ao = 1.06 - 0.3 * clamp(v_weight - 0.6, 0.0, 1.2);
+    vec3 c = v_col * shadeF * ao * (0.88 + 0.2 * dot(normalize(v_q + vec2(0.001)), vec2(-0.6, 0.8)) * smoothstep(0.0, 0.7, r));
+    c *= 1.0 - 0.45 * smoothstep(edge - 0.2, edge, r);
+    c += 0.06 * (hash12(floor(v_q * 6.0) + seed * 13.0) - 0.5);
+    o = vec4(c * a, a);
+    return;
+  }
+  if (v_mat == 228.0) {
+    // solid gold nuggets: lumpy, metallic (dark where the light does not reach, bright highlights), glints
+    float seed = hash12(v_col.gb * 255.0);
+    float lump = 0.84 + 0.08 * sin(atan(v_q.y, v_q.x) * 3.0 + seed * 20.0);
+    float a = smoothstep(lump, lump - 0.1, r);
+    if (a <= 0.0) discard;
+    vec2 n2 = v_q / max(lump, 0.01);
+    vec3 N = normalize(vec3(n2, sqrt(max(0.0, 1.0 - dot(n2, n2)))));
+    float diff = max(0.0, dot(N, normalize(vec3(-0.5, 0.7, 0.6))));
+    float spec = pow(max(0.0, dot(N, normalize(vec3(-0.3, 0.5, 1.0)))), 24.0);
+    vec3 c = vec3(0.45, 0.28, 0.05) + vec3(0.75, 0.55, 0.16) * diff + vec3(1.0, 0.95, 0.75) * spec * 1.1;
+    float g = hash12(vec2(seed * 77.0, floor(u_time * 2.5)));
+    c += vec3(1.0, 0.95, 0.8) * step(0.93, g) * smoothstep(0.5, 0.0, length(v_q - vec2(-0.25, 0.3))) * 1.5;
+    o = vec4(c * a, a);
+    return;
+  }
+  if (v_mat == 226.0) {
+    // spring net beads: polished copper
+    float a = smoothstep(0.9, 0.75, r);
+    if (a <= 0.0) discard;
+    float hl = smoothstep(0.45, 0.0, length(v_q - vec2(-0.28, 0.32)));
+    vec3 c = v_col * (0.7 + 0.35 * (1.0 - r)) + vec3(1.0, 0.85, 0.65) * hl * 0.8;
+    o = vec4(c * a, a);
     return;
   }
   float a = smoothstep(1.0, 0.75, r);
@@ -369,6 +430,11 @@ uniform vec2 u_half;
 uniform float u_thresh;
 uniform float u_scale;     // accumulation scale (1 for float targets)
 uniform float u_refract;
+// the materials showcase: regions (x, y, radius) where molten matter is gold, opaque matter is oil (lab)
+// or paint (atelier), and soft bodies are mercury (lab) or rubber (atelier)
+uniform vec3 u_lab;
+uniform vec3 u_atelier;
+uniform vec3 u_peak;
 
 float thick(vec2 uv) { return texture(u_water, uv).a * u_scale; }
 float jthick(vec2 uv) { return texture(u_jelly, uv).a * u_scale; }
@@ -376,6 +442,15 @@ float jthick(vec2 uv) { return texture(u_jelly, uv).a * u_scale; }
 void main() {
   vec3 scene = texture(u_scene, v_uv).rgb;
   vec3 col = scene;
+  vec2 wpos;
+  {
+    float c0 = cos(u_angle), s0 = sin(u_angle);
+    vec2 l0 = v_ndc * u_half;
+    wpos = u_cam + vec2(c0 * l0.x - s0 * l0.y, s0 * l0.x + c0 * l0.y);
+  }
+  float inLab = step(length(wpos - u_lab.xy), u_lab.z);
+  float inAtelier = step(length(wpos - u_atelier.xy), u_atelier.z);
+  float inPeak = step(length(wpos - u_peak.xy), u_peak.z);
 
   // ------------------------------------------------ water (and paint, honey)
   vec4 W = texture(u_water, v_uv);
@@ -411,9 +486,17 @@ void main() {
     core = mix(core, pc * 1.2, 0.25);
     vec3 crustC = vec3(0.16, 0.06, 0.05) + vec3(1.0, 0.3, 0.05) * veins * 0.9;
     vec3 lava = mix(core, crustC, clamp(crust * 1.3 + (1.0 - surf) * 0.5, 0.0, 0.92));
+    if (inLab > 0.5) {
+      // liquid gold: a bright molten sheen that flows, white-hot where thick, deep orange at the thin edge
+      float flow = tnoise(world * 2.6 + vec2(u_time * 0.35, -u_time * 0.22));
+      float flow2 = tnoise(world * 5.3 - vec2(u_time * 0.5, u_time * 0.1));
+      vec3 gold = mix(vec3(1.0, 0.58, 0.1), vec3(1.0, 0.86, 0.36), hot * 0.7 + 0.3 * flow);
+      gold += vec3(1.0, 0.97, 0.8) * pow(1.0 - abs(flow - flow2), 10.0) * 0.7;
+      lava = mix(gold, vec3(0.78, 0.3, 0.04), (1.0 - surf) * 0.7);
+    }
     col = mix(col, lava, surf);
     // soft emissive halo past the edge
-    col += vec3(1.0, 0.4, 0.1) * (1.0 - surf) * 0.25;
+    col += vec3(1.0, 0.4 + 0.25 * inLab, 0.1) * (1.0 - surf) * 0.25;
   } else if (lavaK > 0.25) {
     col += vec3(1.0, 0.35, 0.08) * smoothstep(0.0, u_thresh * 0.4, T) * 0.35;
   } else if (T > u_thresh * 0.4) {
@@ -500,6 +583,37 @@ void main() {
         oc = mix(oc, gumC, gumK);
         oa = mix(oa, smoothstep(u_thresh * 0.45, u_thresh * 0.95, T), gumK);
       }
+      if (inLab > 0.5) {
+        // oil: nearly black, glossy, a thin-film rainbow sheen on its surface and slopes
+        float film = T * 0.22 + dot(N.xy, vec2(1.7, 0.9)) * 1.4 + tnoise(world * 1.3 + vec2(u_time * 0.06, 0.0)) * 1.3;
+        vec3 irid = 0.5 + 0.5 * cos(6.2831853 * (film + vec3(0.0, 0.33, 0.67)));
+        float sheen = 0.16 + 0.5 * fres + 0.25 * (1.0 - smoothstep(u_thresh * 1.2, u_thresh * 3.0, T));
+        vec3 oilC = pc * 0.55 * (0.8 + 0.3 * lit) + irid * sheen * 0.55;
+        vec3 Lo = normalize(vec3(u_sun, 0.8));
+        oilC += vec3(1.0) * pow(max(dot(N, normalize(Lo + vec3(0.0, 0.0, 1.0))), 0.0), 70.0) * 1.2;
+        oc = oilC;
+        oa = smoothstep(u_thresh * 0.45, u_thresh * 0.95, T);
+      } else if (inPeak > 0.5) {
+        // snow: matte white, blue in the shade (from the surface normal), brighter where it is deep, and
+        // glints that twinkle (world-anchored cells)
+        float litS = 0.74 + 0.36 * dot(N.xy * 2.0, u_sun) + 0.12 * N.z;
+        vec3 snowC = mix(vec3(0.66, 0.75, 0.93), vec3(1.0, 1.0, 1.02), clamp(litS, 0.0, 1.0));
+        snowC *= 0.9 + 0.1 * smoothstep(u_thresh, u_thresh * 5.0, T);
+        snowC = mix(snowC, pc * 1.05, 0.12);
+        vec2 cg = world * 13.0;
+        vec2 gi = floor(cg), gf = fract(cg) - 0.5;
+        float h = hash12(gi);
+        float tw = 0.5 + 0.5 * sin(u_time * (2.5 + h * 6.0) + h * 40.0);
+        snowC += vec3(1.0) * step(0.86, h) * smoothstep(0.14, 0.0, length(gf)) * tw * tw * 1.3;
+        oc = snowC;
+        oa = smoothstep(u_thresh * 0.4, u_thresh * 0.85, T);
+      } else if (inAtelier > 0.5) {
+        // thick paint: wet, glossy, opaque, in whatever colour the mixing made
+        vec3 Lp = normalize(vec3(u_sun, 0.75));
+        float specP = pow(max(dot(N, normalize(Lp + vec3(0.0, 0.0, 1.0))), 0.0), 40.0);
+        oc = pc * (0.78 + 0.32 * lit) + vec3(1.0) * (specP * 0.75 + fres * 0.15);
+        oa = smoothstep(u_thresh * 0.45, u_thresh * 0.95, T);
+      }
       float k = smoothstep(0.12, 0.5, opq);
       water = mix(water, oc, k);
       alpha = mix(alpha, oa, k);
@@ -526,6 +640,40 @@ void main() {
     vec3 L = normalize(vec3(u_sun, 0.8));
     float spec = pow(max(dot(N, normalize(L + vec3(0, 0, 1))), 0.0), 60.0);
     body += vec3(1.0) * spec * 1.2;
+    // (a smoother normal for the opaque soft bodies: the gradient over a wider footprint)
+    vec2 gw = vec2(jthick(v_uv + vec2(u_texel.x * 3.0, 0.0)) - jthick(v_uv - vec2(u_texel.x * 3.0, 0.0)),
+                   jthick(v_uv + vec2(0.0, u_texel.y * 3.0)) - jthick(v_uv - vec2(0.0, u_texel.y * 3.0))) * 0.5;
+    if (inLab > 0.5) {
+      // mercury: a liquid mirror. The scene behind, flipped and squeezed by the surface normal, as its
+      // reflection; a bright sky above and a dark floor below its horizon line; hard highlights; dark at
+      // the very edge (grazing reflections of the dark ground)
+      vec3 Nm = normalize(vec3(-gw * 2.2, 1.0));
+      vec2 ruv = v_uv + vec2(Nm.x * 0.09, -Nm.y * 0.09 + 0.05);
+      vec3 env = texture(u_scene, ruv).rgb;
+      float envL = dot(env, vec3(0.3, 0.59, 0.11));
+      float horizon = smoothstep(-0.35, 0.45, Nm.y + 0.15 * Nm.x);
+      vec3 chrome = mix(vec3(0.16, 0.17, 0.2), vec3(0.93, 0.95, 1.0), horizon);
+      chrome = mix(chrome, vec3(envL) * vec3(0.95, 0.97, 1.05) * 1.25, 0.38);
+      float sp1 = pow(max(dot(Nm, normalize(L + vec3(0, 0, 1))), 0.0), 120.0);
+      chrome += vec3(1.0) * sp1 * 2.0 + vec3(0.9, 0.95, 1.0) * pow(1.0 - Nm.z, 2.0) * 0.25;
+      chrome *= 1.0 - 0.35 * (1.0 - smoothstep(u_thresh * 0.9, u_thresh * 2.2, TJ));
+      body = chrome;
+    } else if (inPeak > 0.5) {
+      // a snowball: packed snow, matte white with blue shade, a few glints
+      vec3 Ns = normalize(vec3(-gw * 1.3, 1.0));
+      float litS = 0.76 + 0.34 * dot(Ns.xy * 2.0, u_sun) + 0.1 * Ns.z;
+      body = mix(vec3(0.68, 0.76, 0.93), vec3(1.0, 1.0, 1.02), clamp(litS, 0.0, 1.0));
+      vec2 cg = wpos * 15.0;
+      float h = hash12(floor(cg));
+      body += vec3(1.0) * step(0.88, h) * smoothstep(0.15, 0.0, length(fract(cg) - 0.5)) * (0.5 + 0.5 * sin(u_time * 5.0 + h * 30.0));
+    } else if (inAtelier > 0.5) {
+      // rubber: opaque, saturated, soft shading, a glossy highlight and a darker rim
+      vec3 Nr = normalize(vec3(-gw * 1.4, 1.0));
+      float litR = 0.72 + 0.35 * dot(Nr.xy * 2.0, u_sun) + 0.1 * Nr.z;
+      float specR = pow(max(dot(Nr, normalize(L + vec3(0, 0, 1))), 0.0), 50.0);
+      body = jc * litR * (0.88 + 0.18 * core) + vec3(1.0) * specR * 0.9;
+      body = mix(body, jc * 0.5, rim * 0.5);
+    }
     col = mix(col, body, surf);
   }
 
