@@ -992,9 +992,13 @@ light boxes with their own collision category that the character's ray cast filt
     planet and soft play (see *The eastern geography*): 0 traps in 1767 tests on all twelve planets
     and the 77 inside spots, every escape out within 8.8 s (the last-resort unstick fired twice in
     the whole sweep). `jumps` on the new planets: none left them (running jumps across the rope bridge
-    are counted as crossings: 6 from the tunnel planet, 5 from the well planet); off the diving board
-    0 of 18 left soft play, the running and standing jumps towards the pit came down in it and jumps
-    the other way land back on the board or the frame; along the bridge 0 of 15 left. In one full
+    are counted as crossings: 6 from the tunnel planet, 5–7 from the well planet); off the diving
+    board 0 of 18 left soft play: every running jump towards the pit that lets go of the direction at
+    take-off came down in it (from the tip, the middle and the back of the board), standing jumps
+    mostly come back down on the board, jumps the other way on the board or the frame, and steering
+    towards the pit all the way can carry her over the backstop onto the ground beyond; along the
+    bridge 0 of 15 left. A final run of the eastern planets alone (after the last changes): 0 traps in
+    549 tests, escapes out in 0.5–11.6 s. In one full
     sequential sweep one running jump off the waterfall's cliff and one on the ember planet ended on a
     neighbour (the cliff jump peaks 9–10 m above the ramp, past the waterfall's 8 m field); neither
     did in isolated runs of those planets, on the new code or the old. `pads`: all 20 routes land.
