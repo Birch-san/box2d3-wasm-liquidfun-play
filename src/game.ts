@@ -2,7 +2,7 @@
 // fixed-step frame loop. The step and render paths allocate (almost) nothing in steady state: the
 // physics calls go through box2d3-wasm's zero-garbage helpers (README.md, "No GC in the frame loop").
 import type { LoadedBox2D } from './physics/box2d';
-import type { TaskSystem } from 'box2d3-wasm';
+import type { TaskSystem } from 'liquidfun3-wasm';
 import { Physics } from './physics/physics';
 import { Particles, type SystemOptions } from './physics/particles';
 import { Witch, type CharacterInput } from './physics/character';

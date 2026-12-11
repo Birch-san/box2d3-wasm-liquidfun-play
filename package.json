@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "vendor": "node scripts/copy-box2d.mjs",
+    "vendor:local": "node scripts/copy-box2d.mjs --local",
     "predev": "npm run vendor",
     "dev": "vite",
     "prebuild": "npm run vendor",
@@ -15,7 +16,7 @@
     "trace": "node tools/trace-outline.mjs"
   },
   "dependencies": {
-    "box2d3-wasm": "file:../box2d3-wasm/box2d3-wasm"
+    "liquidfun3-wasm": "^0.1.1"
   },
   "devDependencies": {
     "typescript": "^7.0.2",

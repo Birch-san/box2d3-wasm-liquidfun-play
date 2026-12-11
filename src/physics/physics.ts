@@ -9,7 +9,7 @@
 // - body transforms, velocities and the awake flags come from one BodyStateBuffer update per step (the
 //   bodies that moved in the step), read through a Float32Array over the wasm heap.
 import type { Box2D } from './box2d';
-import type { b2BodyId, b2ShapeId, b2WorldId, TaskSystem, b2QueryFilter, b2ParticleSystemId, BodyStateBuffer } from 'box2d3-wasm';
+import type { b2BodyId, b2ShapeId, b2WorldId, TaskSystem, b2QueryFilter, b2ParticleSystemId, BodyStateBuffer } from 'liquidfun3-wasm';
 import { GravityField } from './gravity';
 import { WasmMemory } from './wasmMemory';
 import type { Pt } from '../level/geometry';

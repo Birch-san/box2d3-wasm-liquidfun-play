@@ -163,14 +163,9 @@ pause the particle systems of regions out of view, for measurements), `mute=1`, 
 
 ## Build and run
 
-Requirements: Node.js and a built `box2d3-wasm` checkout next to this repository
-(`../box2d3-wasm/box2d3-wasm/build/dist` must contain the `deluxe` and `compat` flavours; see that
-repository's README, *Build*). The package is not yet published to npm with particle support, so it
-is consumed as a local `file:` dependency:
-
-```json
-"dependencies": { "box2d3-wasm": "file:../box2d3-wasm/box2d3-wasm" }
-```
+Requirements: Node.js. Box2D comes from npm as
+[liquidfun3-wasm](https://www.npmjs.com/package/liquidfun3-wasm) (box2d3-wasm plus the particle
+system), so no Emscripten toolchain or other checkout is needed:
 
 ```bash
 npm install
@@ -187,7 +182,28 @@ the package into `public/vendor/box2d3-wasm/` (git-ignored). The game imports th
 workers with `new Worker(new URL('Box2D.deluxe.mjs', import.meta.url))`, i.e. the module spawns
 itself, and serving the files verbatim keeps that self-reference, the `.wasm` sibling and the worker
 URL intact in dev and in the static build at any sub-path. TypeScript types still come from the
-package (`import type { Box2DModule } from 'box2d3-wasm'`).
+package (`import type { Box2DModule } from 'liquidfun3-wasm'`).
+
+### Developing against a local box2d3-wasm build
+
+To try unreleased Box2D or particle changes, build the `liquidfun` branch of
+[box2d3-wasm](https://github.com/Birch-san/box2d3-wasm) (its README, *Build*) in a sibling checkout
+(`../box2d3-wasm`), then either:
+
+- **runtime only** (quickest; types still come from the npm package):
+  ```bash
+  npm run vendor:local                         # copies ../box2d3-wasm/box2d3-wasm/build/dist
+  BOX2D_PACKAGE_DIR=/path/to/box2d3-wasm/box2d3-wasm npm run vendor   # any other location
+  npx vite                                     # not `npm run dev`: its predev step re-vendors from npm
+  ```
+- **runtime and types** (when the API changed): install the local package over the npm one without
+  touching `package.json` or the lock file, then use the scripts as usual:
+  ```bash
+  npm install --no-save ../box2d3-wasm/box2d3-wasm   # node_modules/liquidfun3-wasm -> local build
+  npm run dev
+  npm ci                                             # back to the published package
+  ```
+
 
 ### Deploying
 

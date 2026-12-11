@@ -17,7 +17,7 @@
 //   by springboards; together with the tomato's stalk tip they are the launch points between planets.
 // - Ground pound (down while airborne): a slam along local gravity with extra weight; from orbit it
 //   pulls her towards the nearest planet.
-import type { b2JointId, b2PogoJointDef } from 'box2d3-wasm';
+import type { b2JointId, b2PogoJointDef } from 'liquidfun3-wasm';
 import type { BodyRec, Physics } from './physics';
 import { BodyKind, CAT_CHARACTER, CAT_ALL } from './physics';
 import { clock, wrapAngle } from '../math';

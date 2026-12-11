@@ -14,7 +14,7 @@
 //   ocean. Jump to get off. The shallow-draft hull beaches softly and backs off again.
 // - Re-mooring (HUD button, or full reset) puts the boat and the pooled rope links back and re-creates
 //   the joints (the only allocation, on that rare event).
-import type { b2JointId } from 'box2d3-wasm';
+import type { b2JointId } from 'liquidfun3-wasm';
 import type { Physics } from './physics/physics';
 import type { Level, RopeInfo } from './level/build';
 import type { Witch } from './physics/character';

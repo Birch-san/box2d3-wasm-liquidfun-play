@@ -1,7 +1,7 @@
 // Loads box2d3-wasm. The runtime files are served verbatim from ./vendor/box2d3-wasm (copied there by
 // scripts/copy-box2d.mjs) and imported at runtime; the types come from the package (a file:
 // dependency on the local box2d3-wasm build).
-import type { Box2DModule } from 'box2d3-wasm';
+import type { Box2DModule } from 'liquidfun3-wasm';
 import type { FlavourRequest } from '../config';
 import { avoidThreads, isolationRefused } from '../platform';
 

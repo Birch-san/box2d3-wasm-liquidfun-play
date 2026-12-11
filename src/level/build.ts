@@ -1,7 +1,7 @@
 // Builds the level described in level.ts: terrain (static chains and polygons), props (dynamic
 // bodies and joints), gravity sources, particle groups and emitters, plus the matching render meshes.
 // Runs once at load; allocation is fine here.
-import type { b2JointId, b2ParticleGroupId } from 'box2d3-wasm';
+import type { b2JointId, b2ParticleGroupId } from 'liquidfun3-wasm';
 import { LAUNCH_PADS, LEVEL, type JellyDef, type PlanetName, type RegionName } from './level';
 import outlines from './outlines.json';
 import { bump, radialOutline, weld, type Pt } from './geometry';

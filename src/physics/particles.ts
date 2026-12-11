@@ -8,7 +8,7 @@
 // in wasm memory after every step and after creating particles (both can move them, and the step
 // re-sorts the particles), and the code indexes the long-lived heap views of Physics.mem with them, so
 // no typed array view object is created per step.
-import type { b2ParticleGroupId, b2ParticleSystemId } from 'box2d3-wasm';
+import type { b2ParticleGroupId, b2ParticleSystemId } from 'liquidfun3-wasm';
 import type { Physics } from './physics';
 import { clock, rng } from '../math';
 import type { Attractor } from './gravity';

@@ -1,5 +1,14 @@
-// Copies the runtime files of box2d3-wasm (the ES entry points plus the deluxe and compat
-// flavours) into public/vendor/box2d3-wasm, so Vite serves and emits them verbatim.
+// Copies the runtime files of liquidfun3-wasm (box2d3-wasm plus particles: the ES entry points plus
+// the deluxe and compat flavours) into public/vendor/box2d3-wasm, so Vite serves and emits them
+// verbatim.
+//
+// Where from:
+// - by default, the installed npm package (node_modules/liquidfun3-wasm);
+// - `npm run vendor:local` (or `--local`): a local box2d3-wasm checkout's development build, by
+//   default ../box2d3-wasm/box2d3-wasm (its `liquidfun` branch, built with its shell scripts);
+// - BOX2D_PACKAGE_DIR=<dir>: any package directory with a build/dist/es inside.
+// Only the runtime files come from there; TypeScript types still come from node_modules (see README,
+// "Developing against a local box2d3-wasm build").
 //
 // Why not let Vite bundle the package? The threaded (deluxe) build starts its pthread workers with
 // `new Worker(new URL('Box2D.deluxe.mjs', import.meta.url))`, i.e. the module spawns itself. Serving
@@ -15,16 +24,22 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(join(root, 'package.json'));
 
 let packageDir;
-try {
-  packageDir = dirname(require.resolve('box2d3-wasm/package.json'));
-} catch {
-  // the package's "exports" map does not list package.json: walk from node_modules instead
-  packageDir = join(root, 'node_modules', 'box2d3-wasm');
+if (process.env.BOX2D_PACKAGE_DIR) {
+  packageDir = resolve(process.env.BOX2D_PACKAGE_DIR);
+} else if (process.argv.includes('--local')) {
+  packageDir = resolve(root, '..', 'box2d3-wasm', 'box2d3-wasm');
+} else {
+  try {
+    packageDir = dirname(require.resolve('liquidfun3-wasm/package.json'));
+  } catch {
+    // the package's "exports" map does not list package.json: walk from node_modules instead
+    packageDir = join(root, 'node_modules', 'liquidfun3-wasm');
+  }
 }
 const distDir = join(packageDir, 'build', 'dist', 'es');
 if (!existsSync(distDir)) {
-  console.error(`box2d3-wasm build output not found at ${distDir}.\n` +
-    'Build box2d3-wasm (deluxe and compat flavours) first, see README.md.');
+  console.error(`liquidfun3-wasm build output not found at ${distDir}.\n` +
+    'Run npm install, or for a local build see README.md ("Developing against a local box2d3-wasm build").');
   process.exit(1);
 }
 
@@ -46,4 +61,4 @@ for (const flavour of ['deluxe', 'compat']) {
     copied++;
   }
 }
-console.log(`copied ${copied} box2d3-wasm runtime files from ${distDir} to ${outDir}`);
+console.log(`copied ${copied} Box2D runtime files from ${distDir} to ${outDir}`);
