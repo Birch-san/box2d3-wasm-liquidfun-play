@@ -76,7 +76,10 @@ export class Hud {
     const moor = el('button', 'ctx', bar, 'Re-moor boat');
     moor.title = 'Put the beach boat back at its post, rope and all';
     moor.addEventListener('click', () => game.boat.remoor());
-    this.contextButtons = [[dam, 'dam'], [refill, 'dam'], [moor, 'ocean']];
+    const retie = el('button', 'ctx', bar, 'Re-tie bridge');
+    retie.title = 'Put the rope bridge between the tunnel and well planets back together';
+    retie.addEventListener('click', () => game.east.bridge.retie());
+    this.contextButtons = [[dam, 'dam'], [refill, 'dam'], [moor, 'ocean'], [retie, 'bore'], [retie, 'ell']];
     for (const [b] of this.contextButtons) b.style.display = 'none';
     const reset = el('button', '', bar, 'Reset all');
     reset.addEventListener('click', () => location.reload());
@@ -258,6 +261,7 @@ export class Hud {
   private static readonly TRAVEL_EMOJI: Partial<Record<PlanetName, string>> = {
     orange: '🍊', tomato: '🍅', escher: '🏞️', ocean: '🏖️', dam: '🌊',
     volcano: '☄️', weather: '🍁', bubble: '🫧', gum: '🍬',
+    bore: '🚇', ell: '🪣', softplay: '🧸',
   };
 
   /** quick travel: every planet as a big button in a closeable dialog */
@@ -450,7 +454,9 @@ export class Hud {
     const near = this.nearestPlanet();
     if (near !== this.nearest) {
       this.nearest = near;
-      for (const [b, planet] of this.contextButtons) b.style.display = planet === near ? '' : 'none';
+      // (a button may belong to several planets: hide all, then show the ones for this planet)
+      for (const [b] of this.contextButtons) b.style.display = 'none';
+      for (const [b, planet] of this.contextButtons) if (planet === near) b.style.display = '';
     }
     const steps = g.physics.stats.steps;
     this.sps = (steps - this.lastSteps) / span;

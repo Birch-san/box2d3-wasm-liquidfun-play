@@ -13,6 +13,7 @@ import { rng, TAU } from '../math';
 import { buildVolcano, buildWeather, type VolcanoInfo, type WeatherInfo } from './buildWorlds';
 import { buildBubble, type BubbleInfo } from './buildBubble';
 import { buildGum, type GumInfo } from './buildGum';
+import { buildEast, type EastInfo } from './buildEast';
 
 export interface PlanetInfo {
   name: PlanetName;
@@ -112,6 +113,8 @@ export interface Level {
   weather: WeatherInfo;
   bubble: BubbleInfo;
   gum: GumInfo;
+  /** the eastern geography: tunnel and well planets, the rope bridge, soft play (buildEast.ts) */
+  east: EastInfo;
   staticMesh: MeshBuilder;
   /** drawn after the bodies (front decorations) */
   frontMesh: MeshBuilder;
@@ -955,10 +958,16 @@ export function buildLevel(physics: Physics, systems: Record<RegionName, Particl
   level.volcano = volcanoInfo;
   level.weather = weatherInfo;
   level.bubble = bubbleInfo;
+  const eastInfo = buildEast({
+    physics, systems: { bore: systems.bore, ell: systems.ell, softplay: systems.softplay }, staticMesh, frontMesh, atmospheres,
+    debugOutlines, budget, revolute: (a, b, x, y) => revolute(a, b, x, y),
+  });
+  level.east = eastInfo;
 
   // ----------------------------------------------------------------------------- launch pads
   const planets: Record<PlanetName, PlanetInfo> = {
     orange, tomato, escher, ocean, dam, volcano: volcanoInfo.planet, weather: weatherInfo.planet, bubble: bubbleInfo.planet, gum: gumInfo.planet,
+    bore: eastInfo.bore.planet, ell: eastInfo.ell.planet, softplay: eastInfo.softplay.planet,
   };
   const pads: LaunchPad[] = [];
   for (const def of LAUNCH_PADS) {

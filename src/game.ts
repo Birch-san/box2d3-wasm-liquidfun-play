@@ -8,6 +8,7 @@ import { Particles, type SystemOptions } from './physics/particles';
 import { Witch, type CharacterInput } from './physics/character';
 import { buildLevel, type Level } from './level/build';
 import { LEVEL, WARPS, type PlanetName, type RegionName } from './level/level';
+import { EAST } from './level/east';
 import { Camera } from './camera';
 import { Input } from './input';
 import { FrameLoop } from './loop';
@@ -27,6 +28,7 @@ import { Wind, WIND_STRIDE } from './physics/gravity';
 import { BodyKind } from './physics/physics';
 import { Bubble } from './bubble';
 import { Gum } from './gum';
+import { East } from './east';
 import { SoundDirector } from './audio/director';
 import { Sfx, sfx } from './audio/events';
 import { Surface } from './physics/materials';
@@ -59,6 +61,8 @@ export class Game {
   readonly weather: Weather;
   readonly bubble: Bubble;
   readonly gum: Gum;
+  /** the eastern geography: bridge, gravity train, deep well, soft play, rainbows (east.ts) */
+  readonly east: East;
   readonly sound: SoundDirector;
   readonly ripples = new Ripples();
   readonly witchAnim = new WitchAnimator();
@@ -128,10 +132,17 @@ export class Game {
       gum: sys('gum', GM.x, GM.y, 14, (B.gumPuddle * 2 + B.gumBlobs * 70) * scale * 1.4 + bursts, {
         viscousStrength: 0.4, gumStrength: 0.25, gumBreakStretch: 2.5, gumPlasticity: 2, adhesionStrength: 230,
       }),
+      // the eastern geography (east.ts): the tunnel planet's core water, the well planet's deep water
+      // (the tube is filled whatever the quality: static pressure particles), soft play (conjured water)
+      bore: sys('bore', EAST.bore.x, EAST.bore.y, 11, EAST.budget.boreBall * scale * 1.1 + bursts, { destroyByAge: true, density: 0.08 }),
+      ell: sys('ell', EAST.ell.x - 8, EAST.ell.y + 8, 13, 7800 + bursts, {
+        staticPressureStrength: 1.0, density: 0.35, destroyByAge: true,
+      }),
+      softplay: sys('softplay', EAST.softplay.x, EAST.softplay.y, 11, bursts),
     };
     this.systemList = Object.values(this.systems);
     // splash sounds from particles hitting bodies (not the waterfall: its bed covers the plunge pool)
-    for (const name of ['hub', 'ocean', 'dam', 'bubble', 'gum'] as const) this.systems[name].splashSounds = true;
+    for (const name of ['hub', 'ocean', 'dam', 'bubble', 'gum', 'bore', 'ell'] as const) this.systems[name].splashSounds = true;
     this.level = buildLevel(this.physics, this.systems, scale);
 
     const spawn = this.level.planets[LEVEL.spawn.planet as PlanetName];
@@ -165,6 +176,7 @@ export class Game {
     this.renderer.gate = this.gate;
     this.gate.touch = this.input.stamps;
     this.witchAnim.skin = settings.skin;
+    this.east = new East(this);
     this.drawWorldBound = (b) => this.drawWorld(b);
     this.drawOverlayBound = (b) => this.drawOverlay(b);
     this.sound = new SoundDirector(this);
@@ -211,6 +223,7 @@ export class Game {
     if (b.moored && b.nearPost()) text = 'E / ✋ untie the boat';
     else if (this.nearLever()) text = 'E / ✋ dam lever';
     else if (b.aboard > 0.25) text = '◀ ▶ sail · jump to get off';
+    else text = this.east.prompt();
     this.hud.setPrompt(text);
   }
 
@@ -291,7 +304,7 @@ export class Game {
     this.conjureStream();
     if (input.useQueued) {
       input.useQueued = false;
-      if (!this.boat.use() && this.nearLever()) this.toggleDam();
+      if (!this.boat.use() && !this.east.use() && this.nearLever()) this.toggleDam();
     }
     if (input.resetQueued) {
       input.resetQueued = false;
@@ -314,6 +327,7 @@ export class Game {
     // the trampoline (may take a jump press as a pump) before she moves
     this.bubble.step(ci);
     this.gum.step();
+    this.east.step(ci);
     this.witch.update(ci);
     if (this.witch.poundLanded) this.poundImpact();
     this.landing();
@@ -334,6 +348,7 @@ export class Game {
     physics.step(dt);
     physics.postStep();
     for (let i = 0; i < systems.length; i++) systems[i].postStep();
+    this.east.postStep();
     this.witch.sync();
 
     const k = 0.05;
@@ -484,6 +499,7 @@ export class Game {
     ps.requestSplash(fx, fy);
     this.jellies.shove(fx, fy, 3.5);
     this.weather.pound(fx, fy);
+    this.east.pound(fx, fy);
   }
 
   // ------------------------------------------------------------------ dam
@@ -583,6 +599,7 @@ export class Game {
     this.witchAnim.update(w);
     this.jellies.animate(w, this.sparkles);
     this.effects();
+    this.east.frame();
     this.renderer.uploadParticles();
     this.renderer.skyMeteors = this.volcano.sky;
     // the frame's GPU marker carries the earliest input it includes (input to GPU done)
@@ -837,6 +854,7 @@ export class Game {
     this.weather.renderClouds(b);
     this.weather.render(b, this.renderer.atlas);
     this.volcano.render(b, this.renderer.atlas);
+    this.east.render(b);
     this.witchAnim.draw(b, this.renderer.atlas, this.witch, this.mouseWorld, casting);
     if (casting) {
       const q = b.args(SpriteMode.Glow, 255, 220, 140, 255);
@@ -904,6 +922,7 @@ export class Game {
   private drawFields(b: SpriteBatch): void {
     this.bubble.drawDebug(b);
     this.gum.drawDebug(b);
+    this.east.drawDebug(b);
     // the mud wallow's brim
     const wi = this.level.weather, wp = wi.planet;
     for (let i = 0; i <= 16; i++) {

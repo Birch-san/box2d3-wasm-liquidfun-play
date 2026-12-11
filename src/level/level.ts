@@ -198,6 +198,13 @@ export const LAUNCH_PADS: { planet: PlanetName; angle: number; to: PlanetName; s
   // the tomato's east side to the gum planet, and back
   { planet: 'tomato', angle: 0.12, to: 'gum', speed: 20 },
   { planet: 'gum', angle: Math.PI + 0.32, to: 'tomato', speed: 20 },
+  // the eastern geography: gum <-> tunnel planet, ember planet <-> soft play, tunnel <-> soft play
+  { planet: 'gum', angle: -0.78, to: 'bore', speed: 20 },
+  { planet: 'bore', angle: 2.55, to: 'gum', speed: 20 },
+  { planet: 'volcano', angle: 0.62, to: 'softplay', speed: 20 },
+  { planet: 'softplay', angle: Math.PI - 0.05, to: 'volcano', speed: 20 },
+  { planet: 'bore', angle: -1.92, to: 'softplay', speed: 16 },
+  { planet: 'softplay', angle: 1.62, to: 'bore' },
 ];
 
 export interface JellyDef {
@@ -209,10 +216,12 @@ export interface JellyDef {
   outfit: 'none' | 'sunglasses' | 'ring' | 'swimsuit' | 'goggles';
 }
 
-export type PlanetName = 'orange' | 'tomato' | 'escher' | 'ocean' | 'dam' | 'volcano' | 'weather' | 'bubble' | 'gum';
+export type PlanetName = 'orange' | 'tomato' | 'escher' | 'ocean' | 'dam' | 'volcano' | 'weather' | 'bubble' | 'gum'
+  | 'bore' | 'ell' | 'softplay';
 
 /** particle systems, one per region (the orange and the tomato share one) */
-export type RegionName = 'hub' | 'escher' | 'ocean' | 'dam' | 'volcano' | 'weather' | 'bubble' | 'gum';
+export type RegionName = 'hub' | 'escher' | 'ocean' | 'dam' | 'volcano' | 'weather' | 'bubble' | 'gum'
+  | 'bore' | 'ell' | 'softplay';
 
 export const WARPS: { name: PlanetName; label: string; angle: number }[] = [
   { name: 'orange', label: 'Orange', angle: Math.PI / 2 + 0.25 },
@@ -224,4 +233,8 @@ export const WARPS: { name: PlanetName; label: string; angle: number }[] = [
   { name: 'weather', label: 'Seasons', angle: 0.62 },
   { name: 'bubble', label: 'Bubbles', angle: Math.PI / 2 - 0.05 },
   { name: 'gum', label: 'Gum', angle: Math.PI / 2 - 0.3 },
+  // the eastern geography (east.ts)
+  { name: 'bore', label: 'Tunnel', angle: 0.55 },
+  { name: 'ell', label: 'Deep well', angle: Math.PI / 2 - 0.05 },
+  { name: 'softplay', label: 'Soft play', angle: 0.75 },
 ];
