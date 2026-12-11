@@ -134,6 +134,8 @@ export class Witch {
   foam = 0.5;
   /** 0..1: gum round her boots (it slows her; the adhesion itself is physical) */
   gum = 0.5;
+  /** 0..1: snow round her boots (the frost peak sets it: it slows her a little) */
+  snow = 0.5;
   /** the body she stands on (null in the air or swimming) */
   standingOn: BodyRec | null = null;
   /** set by the game: an upward bounce (m/s) out of lava on the next step */
@@ -172,6 +174,7 @@ export class Witch {
     this.mud = 0;
     this.foam = 0;
     this.gum = 0;
+    this.snow = 0;
     this.launchUp = 0;
 
     // one pogo joint definition for the bodies and flags (body A changes with the ground); the frames,
@@ -524,7 +527,7 @@ export class Witch {
       }
     }
     // wading in shallow water slows the run
-    const desired = (this.wading || (this.inWater && !this.swimming) ? 0.6 : 1) * (1 - 0.55 * this.mud) * (1 - 0.4 * this.gum) * this.maxSpeed * Math.abs(throttle);
+    const desired = (this.wading || (this.inWater && !this.swimming) ? 0.6 : 1) * (1 - 0.55 * this.mud) * (1 - 0.4 * this.gum) * (1 - 0.3 * this.snow) * this.maxSpeed * Math.abs(throttle);
     if (desired > 0) {
       const current = newVt * dir;
       const add = desired - current;
