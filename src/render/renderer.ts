@@ -26,6 +26,7 @@ import type { Physics } from '../physics/physics';
 import type { Particles } from '../physics/particles';
 import { Atlas } from './art';
 import { GpuTimers } from './timers';
+import { TAU } from '../math';
 
 export interface View {
   x: number;
@@ -62,8 +63,8 @@ export class Renderer {
   private readonly composite: { p: WebGLProgram; u: Uniforms };
   private readonly ocean: { p: WebGLProgram; u: Uniforms; vao: WebGLVertexArrayObject; count: number };
   private readonly emptyVao: WebGLVertexArrayObject;
-  private readonly particleVao: WebGLVertexArrayObject;
-  private readonly pBuffers: WebGLBuffer[];
+  /** per particle system: instance buffers (positions, colours, velocities, weights) and their VAO */
+  private readonly gpu: { p: Particles; vao: WebGLVertexArrayObject; buffers: WebGLBuffer[] }[] = [];
   private readonly textures: Record<string, WebGLTexture> = {};
   private atlasTexture: WebGLTexture;
   private scene: Target | null = null;
@@ -74,9 +75,10 @@ export class Renderer {
   private gain = 1;
   private accScale = 1;
   showDebug = false;
+  /** falling meteors (x, y, vx, vy for up to 4) for the background's distant streaks */
+  skyMeteors: Float32Array | null = null;
   /** current time, passed by reference (doubles passed as arguments get boxed) */
   readonly timeRef = new Float64Array(1);
-  private pSize = 0;
   /** scratch arrays for uniforms: uniform*f with double arguments would box them (garbage) */
   private readonly f1 = new Float32Array(1);
   private readonly f2 = new Float32Array(2);
@@ -84,7 +86,7 @@ export class Renderer {
   skip = 0;
 
   constructor(readonly canvas: HTMLCanvasElement, private readonly level: Level, private readonly physics: Physics,
-    private readonly particles: Particles, images: Record<string, HTMLImageElement>, fluidScale: number, public maxDpr: number) {
+    systems: Particles[], images: Record<string, HTMLImageElement>, fluidScale: number, public maxDpr: number) {
     const gl = canvas.getContext('webgl2', {
       antialias: false, alpha: false, depth: false, stencil: false, premultipliedAlpha: true,
       powerPreference: 'high-performance', preserveDrawingBuffer: false,
@@ -174,35 +176,37 @@ export class Renderer {
     }
     this.ocean = { ...oc, vao: oceanVao, count: oceanCount };
 
-    // particle instance buffers, sized for the system's maximum count
-    const max = particles.maxCount;
-    this.particleVao = gl.createVertexArray()!;
-    gl.bindVertexArray(this.particleVao);
-    const mk = (bytes: number) => {
-      const b = gl.createBuffer()!;
-      gl.bindBuffer(gl.ARRAY_BUFFER, b);
-      gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.DYNAMIC_DRAW);
-      return b;
-    };
-    const pos = mk(max * 8), col = mk(max * 4), vel = mk(max * 8), wgt = mk(max * 4);
-    gl.bindBuffer(gl.ARRAY_BUFFER, pos);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    gl.vertexAttribDivisor(0, 1);
-    gl.bindBuffer(gl.ARRAY_BUFFER, col);
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 0, 0);
-    gl.vertexAttribDivisor(1, 1);
-    gl.bindBuffer(gl.ARRAY_BUFFER, vel);
-    gl.enableVertexAttribArray(2);
-    gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0);
-    gl.vertexAttribDivisor(2, 1);
-    gl.bindBuffer(gl.ARRAY_BUFFER, wgt);
-    gl.enableVertexAttribArray(3);
-    gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 0, 0);
-    gl.vertexAttribDivisor(3, 1);
-    gl.bindVertexArray(null);
-    this.pBuffers = [pos, col, vel, wgt];
+    // particle instance buffers, one set per system, sized for its maximum count
+    for (const p of systems) {
+      const max = p.maxCount;
+      const vao = gl.createVertexArray()!;
+      gl.bindVertexArray(vao);
+      const mk = (bytes: number) => {
+        const b = gl.createBuffer()!;
+        gl.bindBuffer(gl.ARRAY_BUFFER, b);
+        gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.DYNAMIC_DRAW);
+        return b;
+      };
+      const pos = mk(max * 8), col = mk(max * 4), vel = mk(max * 8), wgt = mk(max * 4);
+      gl.bindBuffer(gl.ARRAY_BUFFER, pos);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      gl.vertexAttribDivisor(0, 1);
+      gl.bindBuffer(gl.ARRAY_BUFFER, col);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 0, 0);
+      gl.vertexAttribDivisor(1, 1);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vel);
+      gl.enableVertexAttribArray(2);
+      gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0);
+      gl.vertexAttribDivisor(2, 1);
+      gl.bindBuffer(gl.ARRAY_BUFFER, wgt);
+      gl.enableVertexAttribArray(3);
+      gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 0, 0);
+      gl.vertexAttribDivisor(3, 1);
+      gl.bindVertexArray(null);
+      this.gpu.push({ p, vao, buffers: [pos, col, vel, wgt] });
+    }
 
     for (const [name, img] of Object.entries(images)) this.textures[name] = imageTexture(gl, img);
     // shared tileable noise texture on unit 7 (cheaper than procedural fbm per pixel)
@@ -276,32 +280,37 @@ export class Renderer {
     out[1] = v.y + s * lx + c * ly;
   }
 
-  /** straight from wasm memory: the WebGL2 bufferSubData(srcData, srcOffset, length) form over the heap views */
+  /**
+   * straight from wasm memory: the WebGL2 bufferSubData(srcData, srcOffset, length) form over the heap
+   * views, for every running system (paused ones are far outside the view and not drawn)
+   */
   uploadParticles(): void {
     const gl = this.gl;
-    const p = this.particles;
-    const n = p.count;
-    if (n === 0) return;
     const mem = this.physics.mem;
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.pBuffers[0]);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, mem.f32, p.positions, 2 * n);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.pBuffers[1]);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, mem.u8, p.colors, 4 * n);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.pBuffers[2]);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, mem.f32, p.velocities, 2 * n);
-    // (the weights only exist once the system has been stepped)
-    if (p.weights === 0) return;
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.pBuffers[3]);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, mem.f32, p.weights, n);
+    for (let i = 0; i < this.gpu.length; i++) {
+      const g = this.gpu[i], p = g.p;
+      const n = p.count;
+      if (n === 0 || p.paused) continue;
+      gl.bindBuffer(gl.ARRAY_BUFFER, g.buffers[0]);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, mem.f32, p.positions, 2 * n);
+      gl.bindBuffer(gl.ARRAY_BUFFER, g.buffers[1]);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, mem.u8, p.colors, 4 * n);
+      gl.bindBuffer(gl.ARRAY_BUFFER, g.buffers[2]);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, mem.f32, p.velocities, 2 * n);
+      // (the weights only exist once the system has been stepped)
+      if (p.weights === 0) continue;
+      gl.bindBuffer(gl.ARRAY_BUFFER, g.buffers[3]);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, mem.f32, p.weights, n);
+    }
   }
 
-  /** particle quad half size comes from this.pSize, the time from this.timeRef */
-  private drawParticles(prog: { p: WebGLProgram; u: Uniforms }, matMin: number, matMax: number): void {
+  /** instanced quads for every running system; quad half size = particle radius * sizeScale */
+  private drawParticles(prog: { p: WebGLProgram; u: Uniforms }, matMin: number, matMax: number, sizeScale: number, streak = 0): void {
     const gl = this.gl;
     gl.useProgram(prog.p);
+    this.f1[0] = streak;
+    gl.uniform1fv(prog.u['u_streak'], this.f1);
     gl.uniformMatrix3fv(prog.u['u_view'], false, this.view);
-    this.f1[0] = this.pSize;
-    gl.uniform1fv(prog.u['u_size'], this.f1);
     this.f2[0] = matMin;
     this.f2[1] = matMax;
     gl.uniform2fv(prog.u['u_mat'], this.f2);
@@ -313,8 +322,14 @@ export class Renderer {
       this.f1[0] = this.timeRef[0];
       gl.uniform1fv(prog.u['u_time'], this.f1);
     }
-    gl.bindVertexArray(this.particleVao);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.particles.count);
+    for (let i = 0; i < this.gpu.length; i++) {
+      const g = this.gpu[i], p = g.p;
+      if (p.count === 0 || p.paused) continue;
+      this.f1[0] = p.radius * sizeScale;
+      gl.uniform1fv(prog.u['u_size'], this.f1);
+      gl.bindVertexArray(g.vao);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, p.count);
+    }
   }
 
   private bindTex(unit: number, tex: WebGLTexture, loc: WebGLUniformLocation | null): void {
@@ -358,6 +373,7 @@ export class Renderer {
     gl.uniform1fv(this.bg.u['u_time'], this.f1);
     this.f1[0] = this.pxPerMetre;
     gl.uniform1fv(this.bg.u['u_pxPerMetre'], this.f1);
+    if (this.skyMeteors) gl.uniform4fv(this.bg.u['u_meteors'], this.skyMeteors);
     gl.bindVertexArray(this.emptyVao);
     if (!(this.skip & 1)) gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -371,7 +387,10 @@ export class Renderer {
     for (let i = 0; i < atmospheres.length; i++) {
       const a = atmospheres[i];
       const R = a.radius + a.reach;
-      const q = sb.args(SpriteMode.Atmosphere, a.color[0], a.color[1], a.color[2], a.swirl ? 250 : 255);
+      const seasonal = a.season !== undefined;
+      // a seasonal half: the alpha byte carries the angle it is brightest towards
+      const alpha = seasonal ? Math.round(((((a.season! % TAU) + TAU) % TAU) / TAU) * 255) : a.swirl ? 250 : 255;
+      const q = sb.args(seasonal ? SpriteMode.Seasonal : SpriteMode.Atmosphere, a.color[0], a.color[1], a.color[2], alpha);
       q[11] = a.radius / R;
       q[0] = a.cx;
       q[1] = a.cy;
@@ -406,9 +425,10 @@ export class Renderer {
     this.bodies.draw(gl, this.physics.xf);
 
     // sand grains, crisp
-    if (this.particles.count > 0 && !(this.skip & 4)) {
-      this.pSize = this.particles.radius * 1.35;
-      this.drawParticles(this.sand, 210, 230);
+    if (!(this.skip & 4)) {
+      this.drawParticles(this.sand, 210, 230, 1.35);
+      // falling rain as crisp streaks (single drops are too thin for the fluid surface)
+      this.drawParticles(this.sand, 254, 254, 1.1, 1);
     }
 
     sb.begin(this.view, this.timeRef);
@@ -456,13 +476,12 @@ export class Renderer {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.blendFunc(gl.ONE, gl.ONE);
-    if (this.particles.count > 0 && !(this.skip & 16)) {
-      this.pSize = this.particles.radius * 2.7;
-      this.drawParticles(this.splat, 240, 255);
+    if (!(this.skip & 16)) {
+      // water, paint, honey, rain and lava (lava is flagged into the foam target's green channel)
+      this.drawParticles(this.splat, 236, 255, 2.7);
       gl.bindFramebuffer(gl.FRAMEBUFFER, jelly.fbo);
       gl.clear(gl.COLOR_BUFFER_BIT);
-      this.pSize = this.particles.radius * 2.5;
-      this.drawParticles(this.splat, 200, 207);
+      this.drawParticles(this.splat, 200, 207, 2.5);
     } else {
       gl.bindFramebuffer(gl.FRAMEBUFFER, jelly.fbo);
       gl.clear(gl.COLOR_BUFFER_BIT);

@@ -1,8 +1,8 @@
 // Builds the level described in level.ts: terrain (static chains and polygons), props (dynamic
 // bodies and joints), gravity sources, particle groups and emitters, plus the matching render meshes.
 // Runs once at load; allocation is fine here.
-import type { b2ParticleGroupId } from 'box2d3-wasm';
-import { LAUNCH_PADS, LEVEL, type JellyDef, type PlanetName } from './level';
+import type { b2JointId, b2ParticleGroupId } from 'box2d3-wasm';
+import { LAUNCH_PADS, LEVEL, type JellyDef, type PlanetName, type RegionName } from './level';
 import outlines from './outlines.json';
 import { bump, radialOutline, weld, type Pt } from './geometry';
 import { BodyKind, CAT_PROP, CAT_TERRAIN, type BodyRec, type Physics } from '../physics/physics';
@@ -10,6 +10,7 @@ import type { Particles } from '../physics/particles';
 import { MeshBuilder, hex, mix, shade, type RGBA } from '../render/mesh';
 import { MAT_GOO, MAT_JELLY0, MAT_PAINT, MAT_SAND, MAT_WATER } from '../physics/materials';
 import { rng, TAU } from '../math';
+import { buildVolcano, buildWeather, type VolcanoInfo, type WeatherInfo } from './buildWorlds';
 
 export interface PlanetInfo {
   name: PlanetName;
@@ -43,6 +44,8 @@ export interface Atmosphere {
   reach: number;
   color: readonly [number, number, number];
   swirl: number;
+  /** a seasonal half-atmosphere: brightest towards this angle */
+  season?: number;
 }
 
 export interface OceanInfo {
@@ -82,8 +85,29 @@ export interface JellyInfo {
   drink: BodyRec | null;
 }
 
+export interface RopeInfo {
+  boat: BodyRec;
+  links: BodyRec[];
+  /** joints post -> links -> boat (index 0 is at the post) */
+  joints: b2JointId[];
+  bodyA: BodyRec[];
+  bodyB: BodyRec[];
+  /** world anchor of each joint at creation (x, y) */
+  anchors: number[];
+  /** top of the mooring post, and where Mizuha stands to untie it */
+  post: Pt;
+  postBase: Pt;
+  /** start transforms of the links then the boat (x, y, cos, sin) */
+  rest: Float64Array;
+}
+
 export interface Level {
   planets: Record<PlanetName, PlanetInfo>;
+  rope: RopeInfo;
+  /** revolute joint between two bodies at a world point (the rope's joints, re-created on re-mooring) */
+  revolute: (a: BodyRec, b: BodyRec, x: number, y: number) => b2JointId;
+  volcano: VolcanoInfo;
+  weather: WeatherInfo;
   staticMesh: MeshBuilder;
   /** drawn after the bodies (front decorations) */
   frontMesh: MeshBuilder;
@@ -148,7 +172,7 @@ function rayPolygon(cx: number, cy: number, theta: number, poly: Pt[]): number {
   return best;
 }
 
-export function buildLevel(physics: Physics, particles: Particles, qualityScale: number): Level {
+export function buildLevel(physics: Physics, systems: Record<RegionName, Particles>, qualityScale: number): Level {
   const staticMesh = new MeshBuilder();
   const frontMesh = new MeshBuilder();
   const images: ImageSprite[] = [];
@@ -159,7 +183,7 @@ export function buildLevel(physics: Physics, particles: Particles, qualityScale:
   const jellies: JellyInfo[] = [];
   const ground = physics.ground;
   const field = physics.field;
-  const flags = particles.flags;
+  const flags = systems.hub.flags;
   const b2 = physics.b2;
   const random = rng(1234);
   const budget = (n: number) => Math.max(0, Math.round(n * qualityScale));
@@ -344,7 +368,7 @@ export function buildLevel(physics: Physics, particles: Particles, qualityScale:
 
     // water: a polar grid band along the ramp, sized to the budget
     const want = budget(LEVEL.budget.escher);
-    const stride = particles.stride;
+    const stride = systems.escher.stride;
     const length = TAU * (E.r0 + E.r1) * 0.5;
     const depth = Math.min(2.6, (want * stride * stride) / (length * 0.9));
     const pts: number[] = [];
@@ -356,7 +380,7 @@ export function buildLevel(physics: Physics, particles: Particles, qualityScale:
         theta += stride / r;
       }
     }
-    particles.createGroup(new Float32Array(pts), {
+    systems.escher.createGroup(new Float32Array(pts), {
       flags: flags.b2_waterParticle | flags.b2_viscousParticle, color: [40, 130, 255], material: MAT_WATER,
     });
 
@@ -413,8 +437,8 @@ export function buildLevel(physics: Physics, particles: Particles, qualityScale:
       }
       r = r + (P.radius - r) * h;
     }
-    // a small rocky islet on the far side
-    r += 3.2 * bump(t, Math.PI, 0.22);
+    // a reef on the far side, under the sea arch (the arch's rock is its own chain, above the water)
+    r += 1.0 * bump(t, Math.PI, 0.24);
     return r;
   };
   const ocean: PlanetInfo = { name: 'ocean', cx: O.x, cy: O.y, radius: O.core, surface: oceanSurface, source: -1 };
@@ -452,7 +476,7 @@ export function buildLevel(physics: Physics, particles: Particles, qualityScale:
     // sand: a dune on the beach slope (powder grains, a little viscous so slopes hold)
     const sandPts: number[] = [];
     const sandWant = budget(LEVEL.budget.beachSand);
-    const stride = particles.stride;
+    const stride = systems.ocean.stride;
     for (let theta = O.sand.from; theta < O.sand.to; theta += 0.004) {
       const surf = oceanSurface(theta);
       const k = (theta - O.sand.from) / (O.sand.to - O.sand.from);
@@ -472,7 +496,7 @@ export function buildLevel(physics: Physics, particles: Particles, qualityScale:
       sand[2 * i] = sandAll[2 * j];
       sand[2 * i + 1] = sandAll[2 * j + 1];
     }
-    particles.createGroup(sand, {
+    systems.ocean.createGroup(sand, {
       flags: flags.b2_powderParticle | flags.b2_viscousParticle, color: [232, 200, 140], material: MAT_SAND, jitter: 28,
     });
 
@@ -486,7 +510,7 @@ export function buildLevel(physics: Physics, particles: Particles, qualityScale:
         surfPts.push(pt[0], pt[1]);
       }
     }
-    particles.createGroup(new Float32Array(surfPts), {
+    systems.ocean.createGroup(new Float32Array(surfPts), {
       flags: flags.b2_waterParticle, color: [60, 175, 230], material: MAT_WATER,
     });
 
@@ -550,9 +574,9 @@ export function buildLevel(physics: Physics, particles: Particles, qualityScale:
       const ux = Math.cos(j.angle), uy = Math.sin(j.angle);
       const cxw = O.x + ux * rc, cyw = O.y + uy * rc;
       const world: Pt[] = sq.map(([lx, ly]) => [cxw - uy * lx + ux * ly, cyw + ux * lx + uy * ly]);
-      const pts = particles.fillPolygon(world, 2000, 0.95);
+      const pts = systems.ocean.fillPolygon(world, 2000, 0.95);
       const c = hex(j.color);
-      const groupId = particles.createGroup(pts, {
+      const groupId = systems.ocean.createGroup(pts, {
         flags: flags.b2_elasticParticle, groupFlags: b2.b2ParticleGroupFlag.b2_solidParticleGroup,
         color: [c[0], c[1], c[2]], material: MAT_JELLY0 + k, strength: 1,
       });
@@ -579,10 +603,10 @@ export function buildLevel(physics: Physics, particles: Particles, qualityScale:
     const boatT = O.boat.angle;
     const [bx, by] = polar(ocean, boatT, O.oceanRadius + 0.25);
     const boatAngle = boatT - Math.PI / 2;
-    const boat = physics.addBody({ kind: BodyKind.Dynamic, x: bx, y: by, angle: boatAngle, name: 'boat', angularDamping: 0.6, linearDamping: 0.1 });
+    const boat = physics.addBody({ kind: BodyKind.Dynamic, x: bx, y: by, angle: boatAngle, name: 'boat', angularDamping: 0.6, linearDamping: 0.1, magnetic: true });
     const hull: Pt[] = [[-1.9, 0.35], [-1.35, -0.45], [1.35, -0.45], [1.95, 0.4], [0, 0.1]];
-    physics.addPolygon(boat, [[-1.9, 0.35], [-1.35, -0.45], [1.35, -0.45], [1.95, 0.4]], { density: 0.45, friction: 0.9, buoyant: true });
-    physics.addBox(boat, 0.06, 1.1, 0.2, 1.4, 0, { density: 0.2 });
+    // shallow draft hull; the mast and sail are drawn only (they would catch on the sea arch)
+    physics.addPolygon(boat, [[-1.9, 0.35], [-1.35, -0.38], [1.35, -0.38], [1.95, 0.4]], { density: 0.45, friction: 0.9, buoyant: true });
     const bm = new MeshBuilder();
     bm.polygon([[-1.9, 0.35], [-1.35, -0.45], [1.35, -0.45], [1.95, 0.4]], C.wood);
     bm.polygon([[-1.85, 0.35], [1.92, 0.4], [1.88, 0.22], [-1.8, 0.2]], C.woodLight);
@@ -602,6 +626,7 @@ export function buildLevel(physics: Physics, particles: Particles, qualityScale:
     const links = 9;
     let prev = ground;
     let px = postX, py = postY;
+    const rope: RopeInfo = { boat, links: [], joints: [], bodyA: [], bodyB: [], anchors: [], post: [postX, postY], postBase: polar(ocean, postT, postBase + 0.2), rest: new Float64Array(0) };
     for (let i = 0; i < links; i++) {
       const t0 = i / links, t1 = (i + 1) / links;
       // a slight sag
@@ -613,18 +638,87 @@ export function buildLevel(physics: Physics, particles: Particles, qualityScale:
       const half = Math.hypot(cx2 - ax, cy2 - ay) / 2;
       const ang = Math.atan2(cy2 - ay, cx2 - ax);
       const link = physics.addBody({ kind: BodyKind.Dynamic, x: mx, y: my, angle: ang, name: 'rope', linearDamping: 0.2, angularDamping: 0.4 });
-      physics.addCapsule(link, -half + 0.05, 0, half - 0.05, 0, 0.06, { density: 0.8, buoyant: true, category: CAT_PROP, mask: CAT_TERRAIN | CAT_PROP });
+      physics.addCapsule(link, -half + 0.05, 0, half - 0.05, 0, 0.06, { density: 0.8, buoyant: true, category: CAT_PROP, mask: CAT_TERRAIN });
       const lm = new MeshBuilder();
       lm.line(-half - 0.03, 0, half + 0.03, 0, 0.13, C.rope);
       lm.line(-half, 0.02, half, 0.02, 0.04, shade(C.rope, 1.15));
       link.mesh = lm;
       physics.finishBody(link);
-      revolute(prev, link, px, py);
+      rope.joints.push(revolute(prev, link, px, py));
+      rope.bodyA.push(prev);
+      rope.bodyB.push(link);
+      rope.anchors.push(px, py);
+      rope.links.push(link);
       prev = link;
       px = cx2;
       py = cy2;
     }
-    revolute(prev, boat, px, py);
+    rope.joints.push(revolute(prev, boat, px, py));
+    rope.bodyA.push(prev);
+    rope.bodyB.push(boat);
+    rope.anchors.push(px, py);
+    // where everything was at the start (re-mooring puts it back)
+    const rest: number[] = [];
+    for (const rec of [...rope.links, boat]) {
+      const o = 4 * rec.index;
+      rest.push(physics.xf[o], physics.xf[o + 1], physics.xf[o + 2], physics.xf[o + 3]);
+    }
+    rope.rest = new Float64Array(rest);
+    level.rope = rope;
+    level.revolute = (a: BodyRec, b: BodyRec, x: number, y: number) => revolute(a, b, x, y);
+
+    // the sea arch over the reef: a rock high enough for the boat (with Mizuha aboard) to pass under,
+    // on legs drawn behind the water (they are scenery: the sea runs between them)
+    {
+      const half = 0.21, under = O.oceanRadius + 2.35;
+      const top = (u: number) => under + 0.55 + 1.25 * Math.cos(u * Math.PI / 2) ** 1.5;
+      const pts: Pt[] = [];
+      const n = 16;
+      for (let i = 0; i <= n; i++) {
+        const u = (i / n) * 2 - 1;
+        pts.push(polar(ocean, Math.PI + u * half, under + 0.15 * (1 - u * u)));
+      }
+      for (let i = n; i >= 0; i--) {
+        const u = (i / n) * 2 - 1;
+        pts.push(polar(ocean, Math.PI + u * half * 0.97, top(u)));
+      }
+      // counter-clockwise for a chain that collides on the outside
+      const ccw = pts.slice().reverse();
+      let area = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length];
+        area += a[0] * b[1] - b[0] * a[1];
+      }
+      physics.addChainLoop(ground, weld(area > 0 ? pts : ccw, 0.05), { friction: 0.85 });
+      debugOutlines.push(pts);
+      // legs (render only, behind the water)
+      for (const side of [-1, 1]) {
+        const leg: Pt[] = [];
+        const t0 = Math.PI + side * half * 0.62, t1 = Math.PI + side * half * 1.02;
+        leg.push(polar(ocean, t0, O.core + 0.3), polar(ocean, t1, O.core + 0.3), polar(ocean, t1, under + 0.6), polar(ocean, t0 - side * 0.05, under + 0.1));
+        staticMesh.polygon(leg, shade(C.oceanRim, 0.62), 1);
+      }
+      staticMesh.polygon(pts, C.oceanRim, 1);
+      // grass and a little palm on top
+      const crest: Pt[] = [];
+      for (let i = 0; i <= n; i++) {
+        const u = (i / n) * 2 - 1;
+        crest.push(polar(ocean, Math.PI + u * half * 0.95, top(u) + 0.02));
+      }
+      for (let i = n; i >= 0; i--) {
+        const u = (i / n) * 2 - 1;
+        crest.push(polar(ocean, Math.PI + u * half * 0.95, top(u) - 0.18));
+      }
+      staticMesh.polygon(crest, C.sand, 1);
+      const [tx0, ty0] = polar(ocean, Math.PI + 0.03, top(0.15) - 0.05);
+      const [tx1, ty1] = polar(ocean, Math.PI + 0.06, top(0.15) + 1.9);
+      frontMesh.line(tx0, ty0, tx1, ty1, 0.14, C.woodLight);
+      for (let k = 0; k < 6; k++) {
+        const a = Math.PI + (k / 5 - 0.5) * 2.6;
+        const ux = Math.cos(a), uy = Math.sin(a);
+        frontMesh.polygon([[tx1, ty1], [tx1 + ux * 0.9 - uy * 0.12, ty1 + uy * 0.9 + ux * 0.12], [tx1 + ux * 1.1, ty1 + uy * 1.1 - 0.25]].map(([x, y]) => [x, y] as Pt), hex(0x4fb04a));
+      }
+    }
 
     // floating crates
     for (const ct of O.crates) {
@@ -693,8 +787,8 @@ export function buildLevel(physics: Physics, particles: Particles, qualityScale:
     solidQuad(dam, leverTheta, damSurface(leverTheta) - 0.4, -0.25, 0.25, 0, 0.55, C.metalDark, C.metal);
     // water
     const box = arcQuad(dam, t0, rb, -halfW + 0.05, halfW - 0.05, 0.4, D.height - 0.25);
-    const fill = particles.fillPolygon(box, budget(LEVEL.budget.dam));
-    const group = particles.createGroup(fill, { flags: flags.b2_waterParticle, color: [30, 110, 255], material: MAT_WATER, canBeEmpty: true });
+    const fill = systems.dam.fillPolygon(box, budget(LEVEL.budget.dam));
+    const group = systems.dam.createGroup(fill, { flags: flags.b2_waterParticle, color: [30, 110, 255], material: MAT_WATER, canBeEmpty: true });
     damInfo = {
       gate, closedX: gx, closedY: gy, angle: gateAngle, upx: Math.cos(gateTheta), upy: Math.sin(gateTheta),
       lever, group, fill, state: 0, t: 0, travel: D.height - 0.2,
@@ -788,7 +882,7 @@ export function buildLevel(physics: Physics, particles: Particles, qualityScale:
       const tx = -uy * -sx, ty = ux * -sx;
       const dirx = tx * 0.35 - ux * 0.94, diry = ty * 0.35 - uy * 0.94;
       const color = sx < 0 ? [235, 50, 70] : [40, 90, 255];
-      particles.addEmitter({
+      systems.hub.addEmitter({
         x: ex, y: ey, dx: dirx, dy: diry, speed: 3, rate: LEVEL.budget.paintRate * Math.min(1, qualityScale + 0.2),
         width: 0.22, lifetime: LEVEL.budget.paintLifetime, r: color[0], g: color[1], b: color[2],
         material: MAT_PAINT, flags: flags.b2_colorMixingParticle | flags.b2_waterParticle, enabled: true,
@@ -803,7 +897,7 @@ export function buildLevel(physics: Physics, particles: Particles, qualityScale:
     solidPoly(orange, ht, hrb, [-4.4, -0.6, -1.6, -0.6, -1.6, 0.1, -2.5, 0.75, -2.8, 0.75], C.honeyPot);
     solidPoly(orange, ht, hrb, [1.6, -0.6, 4.4, -0.6, 2.8, 0.75, 2.5, 0.75, 1.6, 0.1], C.honeyPot);
     const honeyBox = arcQuad(orange, ht, hrb, -2.45, 2.45, 0.17, 0.95);
-    particles.createGroup(particles.fillPolygon(honeyBox, budget(LEVEL.budget.honey)), {
+    systems.hub.createGroup(systems.hub.fillPolygon(honeyBox, budget(LEVEL.budget.honey)), {
       flags: flags.b2_viscousParticle | flags.b2_tensileParticle, color: [255, 170, 30], material: MAT_GOO,
     });
 
@@ -831,8 +925,20 @@ export function buildLevel(physics: Physics, particles: Particles, qualityScale:
     level.paintEmitterCount = paintEmitters;
   }
 
+  // ----------------------------------------------------------------------------- ember and seasons planets
+  const worldCtx = {
+    physics, systems: { volcano: systems.volcano, weather: systems.weather }, staticMesh, frontMesh, atmospheres,
+    debugOutlines, budget, qualityScale,
+  };
+  const volcanoInfo = buildVolcano(worldCtx);
+  const weatherInfo = buildWeather(worldCtx);
+  level.volcano = volcanoInfo;
+  level.weather = weatherInfo;
+
   // ----------------------------------------------------------------------------- launch pads
-  const planets: Record<PlanetName, PlanetInfo> = { orange, tomato, escher, ocean, dam };
+  const planets: Record<PlanetName, PlanetInfo> = {
+    orange, tomato, escher, ocean, dam, volcano: volcanoInfo.planet, weather: weatherInfo.planet,
+  };
   const pads: LaunchPad[] = [];
   for (const def of LAUNCH_PADS) {
     const p = planets[def.planet];

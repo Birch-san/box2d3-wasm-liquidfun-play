@@ -4,10 +4,10 @@
 import type { LoadedBox2D } from './physics/box2d';
 import type { TaskSystem } from 'box2d3-wasm';
 import { Physics } from './physics/physics';
-import { Particles } from './physics/particles';
+import { Particles, type SystemOptions } from './physics/particles';
 import { Witch, type CharacterInput } from './physics/character';
 import { buildLevel, type Level } from './level/build';
-import { LEVEL, WARPS, type PlanetName } from './level/level';
+import { LEVEL, WARPS, type PlanetName, type RegionName } from './level/level';
 import { Camera } from './camera';
 import { Input } from './input';
 import { FrameLoop } from './loop';
@@ -20,13 +20,19 @@ import { Jellies } from './jellies';
 import { QUALITY_SCALE, type Settings } from './config';
 import type { Attractor } from './physics/gravity';
 import { Hud } from './hud';
+import { Volcano } from './volcano';
+import { Weather } from './weather';
+import { Boat } from './boat';
+import { Wind, WIND_STRIDE } from './physics/gravity';
 import { BodyKind } from './physics/physics';
 
 const FLUID_SCALE = { low: 0.35, medium: 0.45, high: 0.5, ultra: 0.7 } as const;
 
 export class Game {
   readonly physics: Physics;
-  readonly particles: Particles;
+  /** one particle system per region, paused when far outside the view */
+  readonly systems: Record<RegionName, Particles>;
+  readonly systemList: Particles[];
   readonly level: Level;
   readonly witch: Witch;
   readonly jellies: Jellies;
@@ -37,6 +43,11 @@ export class Game {
   readonly hud: Hud;
   readonly sparkles = new Sparkles(600);
   readonly mist = new Sparkles(160);
+  /** smoke and steam (pooled puffs) */
+  readonly smoke = new Sparkles(520);
+  readonly volcano: Volcano;
+  readonly boat: Boat;
+  readonly weather: Weather;
   readonly ripples = new Ripples();
   readonly witchAnim = new WitchAnimator();
   readonly taskSystem: TaskSystem | null;
@@ -70,16 +81,36 @@ export class Game {
     const scale = QUALITY_SCALE[settings.quality];
     const B = LEVEL.budget;
     const jellyParticles = 2200;
-    const maxCount = Math.round((B.escher + B.dam + B.beachSand + B.surf + B.honey + B.spare) * scale
-      + B.paintRate * B.paintLifetime * 2.2 + B.burst * 8 + jellyParticles);
+    const bursts = B.burst * 6;
     const dt = 1 / settings.physicsHz;
-    this.particles = new Particles(this.physics, LEVEL.particleRadius, maxCount, dt);
-    this.level = buildLevel(this.physics, this.particles, scale);
+    const R = LEVEL.particleRadius;
+    const sys = (name: RegionName, cx: number, cy: number, regionRadius: number, maxCount: number, extra: Partial<SystemOptions> = {}) =>
+      new Particles(this.physics, { name, radius: R, maxCount: Math.round(maxCount), dt, cx, cy, regionRadius, ...extra });
+    const V = LEVEL.volcano, W = LEVEL.weather;
+    this.systems = {
+      hub: sys('hub', 0, 12, 28, B.honey * scale + B.paintRate * B.paintLifetime * 2.2 + bursts + 400),
+      escher: sys('escher', LEVEL.escher.x, LEVEL.escher.y, 19, B.escher * scale + 600 + bursts),
+      ocean: sys('ocean', LEVEL.ocean.x, LEVEL.ocean.y, 17, (B.beachSand + B.surf) * scale + jellyParticles + bursts),
+      dam: sys('dam', LEVEL.dam.x, LEVEL.dam.y, 12, B.dam * scale + bursts),
+      // lava: thick and cohesive (viscous + tensile); lifetimes for the water, steam-cooled rock and
+      // what the vent spills
+      volcano: sys('volcano', V.x, V.y, 17, B.lava * scale * 1.5 + B.lavaStream * 8 + bursts, {
+        destroyByAge: true, viscousStrength: 0.9, surfaceTension: 0.3,
+      }),
+      // rain: tensile drops that bead and pool, destroyed by age so the count stays steady
+      weather: sys('weather', W.x, W.y, 19, B.rain * scale * 1.25 + B.sap + bursts, { destroyByAge: true, surfaceTension: 0.25 }),
+    };
+    this.systemList = Object.values(this.systems);
+    this.level = buildLevel(this.physics, this.systems, scale);
 
     const spawn = this.level.planets[LEVEL.spawn.planet as PlanetName];
     const sr = spawn.surface(LEVEL.spawn.angle) + 1.2;
     this.witch = new Witch(this.physics, spawn.cx + Math.cos(LEVEL.spawn.angle) * sr, spawn.cy + Math.sin(LEVEL.spawn.angle) * sr);
     this.jellies = new Jellies(this.physics, this.level.jellies);
+    this.boat = new Boat(this.physics, this.level, this.witch, this.sparkles, this.smoke, this.ripples);
+    this.volcano = new Volcano(this.physics, this.systems.volcano, this.level.volcano, this.witch, this.sparkles, this.smoke);
+    this.weather = new Weather(this.physics, this.systems.weather, this.level.weather, this.witch, this.sparkles,
+      Math.round(LEVEL.budget.leaves * Math.min(1.2, 0.5 + scale * 0.5)));
     this.witch.upx = Math.cos(LEVEL.spawn.angle);
     this.witch.upy = Math.sin(LEVEL.spawn.angle);
     this.camera.angleOmega *= settings.camTurn;
@@ -94,7 +125,7 @@ export class Game {
     this.lastHeapBytes = this.physics.mem.heapBytes();
 
     this.input = new Input(canvas);
-    this.renderer = new Renderer(canvas, this.level, this.physics, this.particles, images, FLUID_SCALE[settings.quality], settings.maxDpr);
+    this.renderer = new Renderer(canvas, this.level, this.physics, this.systemList, images, FLUID_SCALE[settings.quality], settings.maxDpr);
     this.renderer.showDebug = settings.debug;
     this.witchAnim.skin = settings.skin;
     this.drawWorldBound = (b) => this.drawWorld(b);
@@ -109,7 +140,7 @@ export class Game {
     this.loop.setPhysicsHz(settings.physicsHz);
     this.loop.capHz = settings.fpsCap;
     this.loop.maxSteps = settings.maxSteps;
-    this.particles.refreshViews();
+    for (const p of this.systemList) p.refreshViews();
     this.witch.sync();
     this.physics.postStep();
     addEventListener('resize', () => this.renderer.resize());
@@ -121,6 +152,53 @@ export class Game {
 
   start(): void {
     this.loop.start();
+  }
+
+  private nearLever(): boolean {
+    const lv = this.level.dam.lever;
+    const dx = this.witch.x - lv[0], dy = this.witch.y - lv[1];
+    return dx * dx + dy * dy < 3.5 * 3.5;
+  }
+
+  /** what E / the hand button would do here (constant strings: no garbage) */
+  private updatePrompt(): void {
+    const b = this.boat;
+    let text = '';
+    if (b.moored && b.nearPost()) text = 'E / ✋ untie the boat';
+    else if (this.nearLever()) text = 'E / ✋ dam lever';
+    else if (b.aboard > 0.25) text = '◀ ▶ sail · jump to get off';
+    this.hud.setPrompt(text);
+  }
+
+  /** the particle system of the region around a point (the hub's when none) */
+  systemAt(x: number, y: number): Particles {
+    const list = this.systemList;
+    for (let i = 0; i < list.length; i++) if (list[i] !== this.systems.hub && list[i].contains(x, y, 0)) return list[i];
+    return this.systems.hub;
+  }
+
+  /**
+   * Pause the particle systems of regions far outside the camera's view (after a moment, so a quick
+   * look away does not stall them); resume as soon as the region comes near the view.
+   */
+  private cullSystems(): void {
+    const v = this.view, r = this.renderer;
+    const viewR = Math.sqrt(r.halfW * r.halfW + r.halfH * r.halfH);
+    const list = this.systemList;
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      // (inline: a call with double arguments would box them every frame)
+      const rv = p.regionRadius + viewR + 2, rw = p.regionRadius + 4;
+      const vx = v.x - p.cx, vy = v.y - p.cy, wx = this.witch.x - p.cx, wy = this.witch.y - p.cy;
+      const near = vx * vx + vy * vy < rv * rv || wx * wx + wy * wy < rw * rw;
+      if (near) {
+        p.hiddenTime = 0;
+        p.setPaused(false);
+      } else {
+        p.hiddenTime += clock[0];
+        if (p.hiddenTime > 0.5 && !this.settings.noPause) p.setPaused(true);
+      }
+    }
   }
 
   warp(name: PlanetName, angle: number): void {
@@ -155,13 +233,11 @@ export class Game {
 
     if (input.burstQueued) {
       input.burstQueued = false;
-      this.particles.requestBurst(this.mouseWorld[0], this.mouseWorld[1], LEVEL.budget.burst);
+      this.systemAt(this.mouseWorld[0], this.mouseWorld[1]).requestBurst(this.mouseWorld[0], this.mouseWorld[1], LEVEL.budget.burst);
     }
     if (input.useQueued) {
       input.useQueued = false;
-      const lv = this.level.dam.lever;
-      const dx = this.witch.x - lv[0], dy = this.witch.y - lv[1];
-      if (dx * dx + dy * dy < 3.5 * 3.5) this.toggleDam();
+      if (!this.boat.use() && this.nearLever()) this.toggleDam();
     }
     if (input.resetQueued) {
       input.resetQueued = false;
@@ -170,13 +246,17 @@ export class Game {
     this.updateDam();
 
     const ci = this.charInput;
-    ci.throttle = input.throttle;
+    // aboard the boat, left/right sail it (she stays at the helm); otherwise she walks
+    this.boat.step(input.throttle);
+    ci.throttle = this.boat.sailing !== 0 ? 0 : input.throttle;
     ci.jumpPressed = input.jumpQueued;
     ci.jumpHeld = input.jumpHeld;
     ci.poundPressed = input.poundQueued;
     this.checkPads();
     input.jumpQueued = false;
     input.poundQueued = false;
+    // tree moods and their winds (before Mizuha and the particles feel them)
+    this.weather.step(!this.systems.weather.paused);
     this.witch.update(ci);
     if (this.witch.poundLanded) this.poundImpact();
 
@@ -187,10 +267,15 @@ export class Game {
     physics.focusX = this.witch.x;
     physics.focusY = this.witch.y;
     physics.preStep();
-    this.particles.preStep(this.attractor);
+    physics.field.beginPass();
+    const systems = this.systemList;
+    for (let i = 0; i < systems.length; i++) systems[i].preStep(this.attractor);
+    physics.field.endPass();
+    this.volcano.step(!this.systems.volcano.paused);
     this.jellies.update(this.witch);
     physics.step(dt);
     physics.postStep();
+    for (let i = 0; i < systems.length; i++) systems[i].postStep();
     this.witch.sync();
 
     const k = 0.05;
@@ -259,9 +344,12 @@ export class Game {
       this.sparkles.emit();
     }
     // splash nearby particles (water, sand, jellies) outwards
-    this.particles.splashSpeed = 7;
-    this.particles.requestSplash(fx, fy);
+    const ps = this.systemAt(fx, fy);
+    ps.splashSpeed = 7;
+    ps.splashRadius = 3;
+    ps.requestSplash(fx, fy);
     this.jellies.shove(fx, fy, 3.5);
+    this.weather.pound(fx, fy);
   }
 
   // ------------------------------------------------------------------ dam
@@ -293,8 +381,8 @@ export class Game {
     r[1] = 0;
     physics.setVelocity(dam.gate.id);
     dam.state = 0;
-    dam.group = this.particles.createGroup(dam.fill, {
-      flags: this.particles.flags.b2_waterParticle, color: [30, 110, 255], material: 255, canBeEmpty: true,
+    dam.group = this.systems.dam.createGroup(dam.fill, {
+      flags: this.systems.dam.flags.b2_waterParticle, color: [30, 110, 255], material: 255, canBeEmpty: true,
     });
   }
 
@@ -335,7 +423,7 @@ export class Game {
       this.camera.userZoom = Math.min(2.5, Math.max(0.5, this.camera.userZoom * Math.pow(1.1, input.wheel)));
       input.wheel = 0;
     }
-    if (steps > 0) this.particles.refreshViews();
+    if (steps > 0) for (let i = 0; i < this.systemList.length; i++) this.systemList[i].refreshViews();
     const w = this.witch;
     const airborne = !w.onGround && w.groundDistance > 1.5;
     this.camera.update(w, airborne);
@@ -347,11 +435,13 @@ export class Game {
     v.time = this.time;
     this.renderer.setView(v);
     this.renderer.screenToWorld(v, input.mouseX, input.mouseY, this.mouseWorld);
+    this.cullSystems();
 
     this.witchAnim.update(w);
     this.jellies.animate(w, this.sparkles);
     this.effects();
     this.renderer.uploadParticles();
+    this.renderer.skyMeteors = this.volcano.sky;
     this.renderer.render(v, this.drawWorldBound, this.drawOverlayBound, this.ripples.data);
 
     // heap growth watch (should stay at 0 after the reservation)
@@ -362,6 +452,7 @@ export class Game {
     }
     this.frames++;
     this.frameMs += (performance.now() - t0 - this.frameMs) * 0.05;
+    this.updatePrompt();
     this.hud.update(frameDt);
   }
 
@@ -440,8 +531,10 @@ export class Game {
       }
       if (this.physics.oceans.length > 0) this.ripples.spawn(w.x, w.y, into ? 0.14 : 0.08);
       if (into) {
-        this.particles.splashSpeed = 2.5;
-        this.particles.requestSplash(w.x, w.y);
+        const ps = this.systemAt(w.x, w.y);
+        ps.splashSpeed = 2.5;
+        ps.splashRadius = 3;
+        ps.requestSplash(w.x, w.y);
       }
     }
     if (w.swimming && (w.diving > 0 || w.wet > 0.95) && Math.random() < dt * 14) {
@@ -493,6 +586,7 @@ export class Game {
       }
     }
     this.mist.update();
+    this.smoke.update();
 
     // ripples on the analytic ocean from moving floating bodies
     this.ripples.update();
@@ -530,6 +624,9 @@ export class Game {
       q[4] = 0;
       b.centred();
     }
+    this.weather.renderClouds(b);
+    this.weather.render(b, this.renderer.atlas);
+    this.volcano.render(b, this.renderer.atlas);
     this.witchAnim.draw(b, this.renderer.atlas, this.witch, this.mouseWorld, casting);
     if (casting) {
       const q = b.args(SpriteMode.Glow, 255, 220, 140, 255);
@@ -575,6 +672,8 @@ export class Game {
     // jelly faces go on top of the jelly composite
     this.jellies.render(b, this.renderer.atlas);
     this.mist.draw(b, this.renderer.timeRef, SpriteMode.Mist);
+    this.smoke.draw(b, this.renderer.timeRef, SpriteMode.Mist);
+    if (this.renderer.showDebug) this.drawFields(b);
     this.sparkles.draw(b, this.renderer.timeRef);
     if (this.input.mouseInside) {
       const mode = this.input.magicMode;
@@ -583,6 +682,52 @@ export class Game {
       q[0] = this.mouseWorld[0];
       q[1] = this.mouseWorld[1];
       q[2] = q[3] = r;
+      q[4] = 0;
+      b.centred();
+    }
+  }
+
+  /** debug overlay: the wind cones and the inhale sink (dashed outlines while active) */
+  private drawFields(b: SpriteBatch): void {
+    const field = this.physics.field;
+    const W = field.winds;
+    for (let k = 0; k < field.windCount; k++) {
+      const o = k * WIND_STRIDE;
+      const on = W[o + Wind.ON];
+      const x = W[o + Wind.X], y = W[o + Wind.Y], range = W[o + Wind.RANGE];
+      const sink = W[o + Wind.SPEED] < 0;
+      const alpha = (60 + 180 * on) | 0;
+      const r = sink ? 120 : 140, g = sink ? 200 : 230, bl = 255;
+      const a0 = Math.atan2(W[o + Wind.DY], W[o + Wind.DX]);
+      const half = sink ? Math.PI : Math.acos(W[o + Wind.COS]);
+      // edges of the cone and its arc, as dots
+      const n = 28;
+      for (let i = 0; i <= n; i++) {
+        const a = a0 - half + (2 * half * i) / n;
+        const q = b.args(SpriteMode.Glow, r, g, bl, alpha);
+        q[0] = x + Math.cos(a) * range;
+        q[1] = y + Math.sin(a) * range;
+        q[2] = q[3] = 0.12;
+        q[4] = 0;
+        b.centred();
+      }
+      if (!sink) {
+        for (let side = -1; side <= 1; side += 2) {
+          for (let i = 1; i < 10; i++) {
+            const a = a0 + side * half;
+            const q = b.args(SpriteMode.Glow, r, g, bl, alpha);
+            q[0] = x + Math.cos(a) * range * (i / 10);
+            q[1] = y + Math.sin(a) * range * (i / 10);
+            q[2] = q[3] = 0.1;
+            q[4] = 0;
+            b.centred();
+          }
+        }
+      }
+      const q = b.args(SpriteMode.Glow, 255, 255, 255, alpha);
+      q[0] = x;
+      q[1] = y;
+      q[2] = q[3] = 0.3;
       q[4] = 0;
       b.centred();
     }

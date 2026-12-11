@@ -18,6 +18,8 @@ import type { MeshBuilder } from '../render/mesh';
 export const CAT_TERRAIN = 0x0001;
 export const CAT_CHARACTER = 0x0002;
 export const CAT_PROP = 0x0004;
+/** trees: rain and the ground probe of nothing; Mizuha and fruit pass in front of them */
+export const CAT_TREE = 0x0008;
 export const CAT_ALL = 0xffff;
 
 export const enum BodyKind {
@@ -122,7 +124,7 @@ export class Physics {
     b2.b2World_EnableProfiling(this.worldId, false);
     this.queryFilter = b2.b2DefaultQueryFilter();
     this.queryFilter.categoryBits = CAT_CHARACTER;
-    this.queryFilter.maskBits = CAT_ALL & ~CAT_CHARACTER;
+    this.queryFilter.maskBits = CAT_ALL & ~CAT_CHARACTER & ~CAT_TREE;
     this.mem = new WasmMemory(b2);
     this.states = new b2.BodyStateBuffer(256);
     this.ground = this.addBody({ kind: BodyKind.Static, x: 0, y: 0, name: 'ground' });

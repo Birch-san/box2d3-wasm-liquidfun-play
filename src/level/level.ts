@@ -7,6 +7,11 @@ export const LEVEL = {
   /** particle budgets at quality "high" (scaled by the quality setting) */
   budget: {
     escher: 11000,
+    lava: 1700,
+    lavaStream: 26,
+    rain: 2300,
+    sap: 260,
+    leaves: 170,
     dam: 4200,
     beachSand: 4200,
     surf: 3200,
@@ -21,7 +26,8 @@ export const LEVEL = {
 
   orange: {
     image: 'orange', x: 0, y: 0, radius: 14, angle: 0,
-    gravity: { g: 10, inner: 5, outer: 9 },
+    // (strong up to 7 m: a jump from the stair platform must not reach the fade)
+    gravity: { g: 10, inner: 7, outer: 10.5 },
     atmosphere: [255, 170, 80] as const,
     stairsAngle: Math.PI / 4,
     paintAngle: (3 * Math.PI) / 4,
@@ -48,7 +54,7 @@ export const LEVEL = {
     x: 36, y: 0, r0: 7.5, r1: 12, cliffAngle: 3.6,
     /** plunge pool depth just after the cliff */
     poolDepth: 0.25,
-    gravity: { g: 10, inner: 2.5, outer: 6, swirl: 3.4, drag: 0.3 },
+    gravity: { g: 10, inner: 3.5, outer: 8, swirl: 3.4, drag: 0.3 },
     atmosphere: [120, 160, 255] as const,
     wheel: { u: 0.052, height: 2.8, radius: 1.35, paddles: 8 },
   },
@@ -79,6 +85,39 @@ export const LEVEL = {
     ] as JellyDef[],
   },
 
+  /**
+   * Ember planet: a lava lake fed by a vent, a spring whose water cools lava into obsidian, and a
+   * bounded, replenishing meteor shower (a fixed pool of meteor bodies with a state machine)
+   */
+  volcano: {
+    x: 38, y: -40, radius: 9,
+    // (strong up to 7 m: a running jump off the vent cone must not reach the fade)
+    gravity: { g: 10, inner: 7, outer: 10 },
+    atmosphere: [255, 110, 60] as const,
+    /** lava lake basin: centre angle, half width (rad), depth (m) */
+    lake: { angle: -0.8, half: 0.42, depth: 1.7 },
+    /** the vent cone beside the lake (lava wells up from its crater and runs down into the lake) */
+    cone: { angle: -0.05, half: 0.36, height: 2.6 },
+    /** a spring on the rocks across the lake: its stream runs into the lava */
+    spring: { angle: -1.42 },
+    meteors: { count: 12, size: [0.22, 0.38] as const, spawnHeight: 10, seed: 20261 },
+  },
+
+  /**
+   * Seasons planet: spring on one side, autumn on the other, rain all round. Kazehiko (a plum tree
+   * with a face) blows the wind one way, turns round and blows the other way; Grandpa Momiji (an old
+   * maple) breathes in like a vacuum, holds it, and sneezes.
+   */
+  weather: {
+    x: -36, y: -38, radius: 10,
+    gravity: { g: 10, inner: 6.5, outer: 10 },
+    spring: { angle: 2.0, atmosphere: [150, 230, 170] as const },
+    autumn: { angle: 2.0 - Math.PI, atmosphere: [255, 160, 80] as const },
+    /** hollows where the rain collects */
+    hollows: [1.25, 2.75, -0.35, -1.95, 0.35],
+    cloudHeight: 7.2,
+  },
+
   /** small moon with a reservoir held back by a kinematic sluice gate */
   dam: {
     x: 0, y: -31, radius: 6,
@@ -101,6 +140,10 @@ export const LAUNCH_PADS: { planet: PlanetName; angle: number; to: PlanetName; s
   { planet: 'escher', angle: 3.6 - 0.16, to: 'orange', speed: 22, reach: 2.4 },
   { planet: 'ocean', angle: -0.19, to: 'orange' },
   { planet: 'dam', angle: Math.PI / 2, to: 'orange' },
+  { planet: 'orange', angle: -Math.PI / 4, to: 'volcano' },
+  { planet: 'orange', angle: -1.95, to: 'weather' },
+  { planet: 'volcano', angle: (3 * Math.PI) / 4, to: 'orange', speed: 21 },
+  { planet: 'weather', angle: 0.76, to: 'orange', speed: 21 },
 ];
 
 export interface JellyDef {
@@ -112,7 +155,10 @@ export interface JellyDef {
   outfit: 'none' | 'sunglasses' | 'ring' | 'swimsuit' | 'goggles';
 }
 
-export type PlanetName = 'orange' | 'tomato' | 'escher' | 'ocean' | 'dam';
+export type PlanetName = 'orange' | 'tomato' | 'escher' | 'ocean' | 'dam' | 'volcano' | 'weather';
+
+/** particle systems, one per region (the orange and the tomato share one) */
+export type RegionName = 'hub' | 'escher' | 'ocean' | 'dam' | 'volcano' | 'weather';
 
 export const WARPS: { name: PlanetName; label: string; angle: number }[] = [
   { name: 'orange', label: 'Orange', angle: Math.PI / 2 + 0.25 },
@@ -120,4 +166,6 @@ export const WARPS: { name: PlanetName; label: string; angle: number }[] = [
   { name: 'escher', label: 'Waterfall', angle: 2.6 },
   { name: 'ocean', label: 'Beach', angle: -0.235 },
   { name: 'dam', label: 'Dam', angle: Math.PI / 2 },
+  { name: 'volcano', label: 'Meteors', angle: (3 * Math.PI) / 4 - 0.12 },
+  { name: 'weather', label: 'Seasons', angle: 0.62 },
 ];

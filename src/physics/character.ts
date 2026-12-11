@@ -97,6 +97,27 @@ export class Witch {
   upSpeed = 0;
   groundDistance = 0;
   private jumpTicks = 0;
+  /** standing in the shallows on ground (the ground controller, slowed), chest above the water */
+  wading = false;
+  /** seconds on ground too steep to stand on (she slides off it) */
+  private steepTime = 0;
+  /** seconds swimming at the surface against a wall or flank (then she clambers out) */
+  private clamber = 0;
+  /** last resort unstick: where she was when the input started making no progress, and for how long */
+  private stuckX = 0;
+  private stuckY = 0;
+  private stuckTime = 0;
+  /** how often the last resort fired (for the regression sweeps; should stay rare) */
+  unsticks = 0;
+  /** gravity source of the planet she last stood on (hysteresis in her field samples), -1 none */
+  home = -1;
+  /** the body she stands on (null in the air or swimming) */
+  standingOn: BodyRec | null = null;
+  /** set by the game: an upward bounce (m/s) out of lava on the next step */
+  bounceQueued = 0;
+  /** set by the game every step: the wind velocity at her position (trees blowing / inhaling) */
+  windX = 0;
+  windY = 0;
 
   /** the current pogo joint (valid while hasPogo), its fields refreshed from b2CreatePogoJointFrom */
   private readonly pogoId: b2JointId = { index1: 0, world0: 0, generation: 0 };
@@ -204,6 +225,7 @@ export class Witch {
     this.jumping = false;
     this.pounding = false;
     this.flight = 0;
+    this.home = -1;
     this.destroyPogo();
   }
 
@@ -235,18 +257,22 @@ export class Witch {
   update(input: CharacterInput): void {
     const dt = clock[1];
     const physics = this.physics;
-    const b2 = physics.b2;
     const id = this.rec.id;
     // current state, read after the previous step (sync())
     const px = this.x, py = this.y;
     const qc = Math.cos(this.angle), qs = Math.sin(this.angle);
-    let vx = this.vx, vy = this.vy;
+    const vx = this.vx, vy = this.vy;
 
     // local gravity; in (near) zero gravity keep the previous up
     const field = physics.field;
     field.at[0] = px;
     field.at[1] = py;
+    field.home = this.home;
     field.sample();
+    field.home = -1;
+    // the planet she stands on (or swims at) becomes home; launches and flight clear it
+    if ((this.onGround || this.swimming) && field.dominant >= 0) this.home = field.dominant;
+    if (this.flight > 0 || this.pounding) this.home = -1;
     const gx = field.gx, gy = field.gy;
     const gmag = Math.sqrt(gx * gx + gy * gy);
     this.gmag = gmag;
@@ -285,56 +311,10 @@ export class Witch {
     const wet = oceanSub > particleWet ? oceanSub : particleWet;
     this.wet = wet;
     this.inWater = wet > 0.3;
-    const wasSwimming = this.swimming;
-    // hysteresis: in at 0.55, out below 0.25 (no flicker in sloshing shallows)
-    if (!this.swimming && wet > 0.55) this.swimming = true;
-    else if (this.swimming && wet < 0.25) this.swimming = false;
-    if (this.swimming !== wasSwimming) {
-      this.splashEvent = this.swimming ? 1 : -1;
-      if (!this.swimming) this.dryTime = 0;
-      if (this.swimming) {
-        this.pounding = false;
-        this.flight = 0;
-      }
-    }
-    this.dryTime += dt;
-    // the ocean floats her with b2Shape_ApplyBuoyancy (head and shoulders out when idle)
-    if (oceanSub > 0) {
-      physics.buoyDensity = 5.8;
-      physics.buoyDrag = 2.2;
-      physics.applyBuoyancy(this.rec);
-      physics.buoyDensity = 1.6;
-      physics.buoyDrag = 0.6;
-    }
-    // particle water: lift her up through it and drag her along with the flow
-    if (particleWet > 0.2) {
-      const lift = gmag * this.gravityScale * (0.8 + 0.9 * (particleWet - 0.5));
-      // currents drag her along the surface only (a waterfall must not pin her to the bottom)
-      const flowT = ((field.probeVx - vx) * tx + (field.probeVy - vy) * ty) * 2 * particleWet;
-      physics.r[0] = mass * (upx * lift + tx * flowT);
-      physics.r[1] = mass * (upy * lift + ty * flowT);
-      physics.applyForce(id, true);
-    }
 
-    // gravity
-    // gravity (three times the weight while ground pounding; towards the nearest planet from orbit)
-    let fgx = gx * this.gravityScale, fgy = gy * this.gravityScale;
-    if (this.pounding) {
-      if (gmag > 1) {
-        fgx *= 3;
-        fgy *= 3;
-      } else {
-        field.nearest();
-        fgx = field.near[0] * 30;
-        fgy = field.near[1] * 30;
-      }
-    }
-    physics.r[0] = fgx * mass;
-    physics.r[1] = fgy * mass;
-    physics.applyForce(id, true);
-
-    // ground probe from the centre of the lower capsule circle, along -up
-    const rayLength = this.onGround ? POGO_REST * 1.8 : POGO_REST;
+    // ---------------------------------------------------------------- ground probe
+    // from the centre of the lower capsule circle, along -up
+    const rayLength = this.onGround || this.wading ? POGO_REST * 1.8 : POGO_REST;
     const ox = px - qs * C1, oy = py + qc * C1; // body point (0, C1)
     physics.r[0] = ox;
     physics.r[1] = oy;
@@ -354,6 +334,7 @@ export class Witch {
       ground = physics.shapeOwner.get(f[s + 5] | 0);
     }
     this.groundDistance = hit ? fraction * rayLength : rayLength;
+    const groundDot = hit ? nX * upx + nY * upy : 1;
 
     // ground velocity at the contact (standing on the boat)
     let gvx = 0, gvy = 0;
@@ -364,7 +345,6 @@ export class Witch {
       gvx = physics.mem.f64[physics.mem.s];
       gvy = physics.mem.f64[physics.mem.s + 1];
     }
-
     const relVt = (vx - gvx) * tx + (vy - gvy) * ty;
     const relVn = (vx - gvx) * upx + (vy - gvy) * upy;
 
@@ -372,39 +352,130 @@ export class Witch {
       this.jumpTicks++;
       // (a small tolerance: the pogo spring keeps a resting capsule bobbing by a few mm/s)
       if (this.jumpTicks > 2 && hit && relVn <= 0.4 && this.groundDistance < POGO_REST * 1.3) this.jumping = false;
+      // a hop that ended back in the water
+      else if (this.swimming && this.jumpTicks > 10 && relVn < 0.5) this.jumping = false;
     }
-    // swimming: no ground unless she is actually standing in the shallows
-    const wading = this.swimming && hit && !!ground && wet < 0.8 && this.groundDistance < POGO_REST * 1.1;
-    if (this.swimming && !wading) {
+
+    if (this.recover > 0) this.recover -= dt;
+    const throttle = this.recover > 0 || this.pounding ? 0 : input.throttle;
+    if (throttle !== 0) this.facing = throttle > 0 ? 1 : -1;
+    const dir = throttle > 0 ? 1 : -1;
+
+    // forward probe (only while steering): what is right in front of her, and which way it faces
+    let frontHit = false, fnX = 0, fnY = 0;
+    if (throttle !== 0) {
+      physics.r[0] = px;
+      physics.r[1] = py;
+      physics.r[2] = tx * dir * (CAPSULE_RADIUS + 0.35);
+      physics.r[3] = ty * dir * (CAPSULE_RADIUS + 0.35);
+      if (this.castRay()) {
+        const f = physics.mem.f64, s = physics.mem.s;
+        fnX = f[s + 2];
+        fnY = f[s + 3];
+        // it blocks her if it faces against the stroke (walls, steep flanks; not gentle slopes)
+        frontHit = (fnX * tx + fnY * ty) * dir < -0.35;
+      }
+    }
+
+    // ---------------------------------------------------------------- swim / wade / walk
+    // The ground probe wins over wetness: when the pogo can reach ground and her chest is out of the
+    // water she wades (the ground controller, slowed), whatever the wetness says. Hysteresis on both
+    // the reach and the depth so the shallows do not flicker. Otherwise she swims once wet enough.
+    const chestDryIn = oceanDepth < 0.25 && particleWet < 0.7;
+    const chestDryStay = oceanDepth < 0.45 && particleWet < 0.85;
+    const reach = this.wading ? POGO_REST * 1.3 : POGO_REST * 1.1;
+    // supportive ground: walkable (a steep flank under water is no place to stand: she swims and clambers)
+    const support = hit && !!ground && !this.jumping && this.groundDistance < reach && groundDot >= this.minGroundDot;
+    // from swimming she needs the stricter depth to stand up; walking in, the looser one keeps her wading
+    this.wading = support && wet > 0.3 && (this.swimming ? chestDryIn : chestDryStay);
+    const wasSwimming = this.swimming;
+    if (this.wading) this.swimming = false;
+    // hysteresis: in at 0.55, out below 0.25 (no flicker in sloshing shallows)
+    else if (!this.swimming && wet > 0.55) this.swimming = true;
+    else if (this.swimming && wet < 0.25) this.swimming = false;
+    if (this.swimming !== wasSwimming) {
+      // entering from the shallows (wading) is not a splash
+      this.splashEvent = this.swimming ? (this.wet > 0.7 ? 1 : 0) : -1;
+      if (!this.swimming) this.dryTime = 0;
+      if (this.swimming) {
+        this.pounding = false;
+        this.flight = 0;
+      }
+    }
+    this.dryTime += dt;
+    // the ocean floats her with b2Shape_ApplyBuoyancy (head and shoulders out when idle)
+    if (oceanSub > 0) {
+      physics.buoyDensity = 5.8;
+      physics.buoyDrag = 2.2;
+      physics.applyBuoyancy(this.rec);
+      physics.buoyDensity = 1.6;
+      physics.buoyDrag = 0.6;
+    }
+    // particle water: lift her up through it and drag her along with the flow
+    if (particleWet > 0.2) {
+      const lift = gmag * this.gravityScale * (0.8 + 0.9 * (particleWet - 0.5));
+      // currents drag her along the surface only (a waterfall must not pin her to the bottom)
+      let flowT = ((field.probeVx - vx) * tx + (field.probeVy - vy) * ty) * 2 * particleWet;
+      // swimming against the current she digs in: the river slows her, it does not stop her
+      if (this.swimming && input.throttle * flowT < 0) flowT *= 0.3;
+      physics.r[0] = mass * (upx * lift + tx * flowT);
+      physics.r[1] = mass * (upy * lift + ty * flowT);
+      physics.applyForce(id, true);
+    }
+
+    // gravity (three times the weight while ground pounding; towards the nearest planet from orbit)
+    let fgx = gx * this.gravityScale, fgy = gy * this.gravityScale;
+    if (this.pounding) {
+      if (gmag > 1) {
+        fgx *= 3;
+        fgy *= 3;
+      } else {
+        field.nearest();
+        fgx = field.near[0] * 30;
+        fgy = field.near[1] * 30;
+      }
+    }
+    physics.r[0] = fgx * mass;
+    physics.r[1] = fgy * mass;
+    physics.applyForce(id, true);
+
+    if (this.swimming) {
       this.onGround = false;
       this.walkable = false;
     } else if (hit && ground) {
       this.onGround = !this.jumping;
-      this.walkable = nX * upx + nY * upy >= this.minGroundDot;
+      this.walkable = groundDot >= this.minGroundDot;
     } else {
       this.onGround = false;
       this.walkable = false;
     }
+    this.standingOn = this.onGround && ground ? ground : null;
+    // ground too steep to stand on: after a moment the pogo lets go and she slides down it (she keeps
+    // air steering and her jump, so a steep flank is never a trap)
+    if (this.onGround && !this.walkable) this.steepTime += dt;
+    else this.steepTime = 0;
+    const sliding = this.steepTime > 0.12;
 
+    // wind along the tangent: on the ground she moves as if the ground drifted with a quarter of the
+    // wind (a drift when idle, slower against it); in the air it carries her (a drag force, below)
+    const windT = this.windX * tx + this.windY * ty;
+    const drift = this.onGround && this.walkable ? 0.25 * windT : 0;
+    const relW = relVt - drift;
     // Quake style friction and acceleration along the tangent
-    let newVt = relVt;
-    if (this.onGround) {
-      const speed = Math.abs(relVt);
+    let newVt = relW;
+    if (this.onGround && this.walkable) {
+      const speed = Math.abs(relW);
       if (speed < this.minSpeed) {
         newVt = 0;
       } else {
         const control = speed < this.stopSpeed ? this.stopSpeed : speed;
         const drop = control * this.friction * dt;
         const ns = Math.max(0, speed - drop);
-        newVt = relVt * (ns / speed);
+        newVt = relW * (ns / speed);
       }
     }
-    if (this.recover > 0) this.recover -= dt;
-    const throttle = this.recover > 0 || this.pounding ? 0 : input.throttle;
-    if (throttle !== 0) this.facing = throttle > 0 ? 1 : -1;
     // wading in shallow water slows the run
-    const desired = (wading || (this.inWater && !this.swimming) ? 0.6 : 1) * this.maxSpeed * Math.abs(throttle);
-    const dir = throttle > 0 ? 1 : -1;
+    const desired = (this.wading || (this.inWater && !this.swimming) ? 0.6 : 1) * this.maxSpeed * Math.abs(throttle);
     if (desired > 0) {
       const current = newVt * dir;
       const add = desired - current;
@@ -415,10 +486,12 @@ export class Witch {
         newVt += accel * dir;
       }
     }
-    let dv = newVt - relVt;
-    const maxDv = (this.onGround ? (this.walkable ? this.maxGroundAccel : 0) : this.maxAirAccel) * dt;
+    let dv = newVt - relW;
+    const maxDv = (this.onGround && this.walkable ? this.maxGroundAccel : this.maxAirAccel) * dt;
     if (dv > maxDv) dv = maxDv;
     else if (dv < -maxDv) dv = -maxDv;
+    // the direction of dv (the planet tangent unless a stroke follows the sea floor)
+    let sx = tx, sy = ty;
 
     // jump / springboard / flight / ground pound / swim
     let jumpDv = 0;
@@ -433,29 +506,65 @@ export class Witch {
       this.flight = this.flightTime;
       this.onGround = false;
       this.walkable = false;
+      this.wading = false;
       this.jumping = true;
       this.jumpTicks = 0;
       this.pounding = false;
-    } else if (input.jumpPressed && this.onGround && this.walkable && this.recover <= 0) {
-      jumpDv = Math.max(0, this.jumpSpeed - relVn);
+    } else if (this.bounceQueued > 0) {
+      // bounced out of lava: straight up, whatever she was doing
+      launchX = upx * (this.bounceQueued - relVn);
+      launchY = upy * (this.bounceQueued - relVn);
+      this.bounceQueued = 0;
+      dv = 0;
       this.onGround = false;
       this.walkable = false;
+      this.wading = false;
+      this.jumping = true;
+      this.jumpTicks = 0;
+      this.pounding = false;
+    } else if (input.jumpPressed && this.onGround && this.recover <= 0) {
+      // any ground she stands on: from a steep flank the jump also kicks her off it
+      jumpDv = Math.max(0, this.jumpSpeed - relVn);
+      if (!this.walkable) tangentDv = (nX * tx + nY * ty) * 3;
+      this.onGround = false;
+      this.walkable = false;
+      this.wading = false;
       this.jumping = true;
       this.jumpTicks = 0;
     }
     // ---------------------------------------------------------------- swimming
     let swimUp = 0;
-    if (this.swimming && !wading && launchX === 0) {
-      // paddle along the tangent towards a swim speed, with viscous water drag
+    if (this.swimming && launchX === 0) {
+      // paddle towards a swim speed, with viscous water drag
       const target = throttle * this.swimSpeed;
       let sdv = target - relVt;
       const maxS = 9 * dt;
       sdv = sdv > maxS ? maxS : sdv < -maxS ? -maxS : sdv;
       dv = sdv;
+      if (support && groundDot < 0.98) {
+        // touching the sea floor: the stroke follows its slope (not into it)
+        const tn = tx * nX + ty * nY;
+        const ax = tx - tn * nX, ay = ty - tn * nY;
+        const al = Math.sqrt(ax * ax + ay * ay);
+        if (al > 1e-3) {
+          sx = ax / al;
+          sy = ay / al;
+        }
+      }
       const nearSurface = oceanSub > 0 ? oceanDepth < 0.45 : particleWet < 0.9;
-      if (input.jumpPressed && nearSurface) {
-        // a hop out of the water: enough to climb onto the boat, a bank or the beach
+      if (frontHit) {
+        // a wall or a steep flank ahead: climb along it towards the surface
+        swimUp = 7;
+        // at the surface, keep pushing against it to clamber out (a hop over the edge)
+        if (nearSurface) this.clamber += dt;
+      } else {
+        this.clamber = 0;
+      }
+      if ((input.jumpPressed && (nearSurface || support)) || this.clamber > 0.3) {
+        // a hop out of the water: enough to climb onto the boat, a bank, the beach or the islet
         jumpDv = Math.max(0, 7.8 - relVn);
+        if (this.clamber > 0.3) tangentDv = 1.5 * dir;
+        this.clamber = 0;
         this.jumping = true;
         this.jumpTicks = 0;
       } else if (input.jumpHeld && !nearSurface) {
@@ -470,6 +579,7 @@ export class Witch {
       swimUp -= relVn * 1.5;
     } else {
       this.diving = 0;
+      this.clamber = 0;
     }
     if (input.poundPressed && !this.swimming && !this.onGround && !this.pounding && jumpDv === 0 && launchX === 0) {
       this.pounding = true;
@@ -493,10 +603,46 @@ export class Witch {
       thrust = Math.max(gmag * this.gravityScale * 1.15, 7);
     }
     if (this.pounding) dv = 0;
-    dv += tangentDv;
 
-    const ix = mass * (dv * tx + (jumpDv + (thrust + swimUp) * dt) * upx + launchX);
-    const iy = mass * (dv * ty + (jumpDv + (thrust + swimUp) * dt) * upy + launchY);
+    // ---------------------------------------------------------------- last resort: unstick
+    // Input but (almost) no displacement for a second, in a state where the controller may lack
+    // authority (not on walkable ground, where the jump always works): a nudge along the surface
+    // normal and the throttle. Counted in `unsticks` (the regression sweeps expect it to stay rare).
+    const sdx = px - this.stuckX, sdy = py - this.stuckY;
+    if (sdx * sdx + sdy * sdy > 0.0025 || throttle === 0 || (this.onGround && this.walkable) || this.levitating || this.pounding) {
+      this.stuckX = px;
+      this.stuckY = py;
+      this.stuckTime = 0;
+    } else {
+      this.stuckTime += dt;
+      if (this.stuckTime > 1 && jumpDv === 0 && launchX === 0) {
+        this.stuckTime = 0;
+        this.unsticks++;
+        let bx = upx, by = upy;
+        if (frontHit) {
+          bx += fnX * 0.5;
+          by += fnY * 0.5;
+        } else if (hit) {
+          bx += nX * 0.5;
+          by += nY * 0.5;
+        }
+        launchX = bx * 5 + tx * dir * 2.5;
+        launchY = by * 5 + ty * dir * 2.5;
+        dv = 0;
+        this.jumping = true;
+        this.jumpTicks = 0;
+      }
+    }
+    if (this.recover > 0 && throttle === 0 && input.throttle !== 0) this.stuckTime = 0;
+
+    // in the air the wind carries her: drag towards the wind velocity
+    let wax = 0, way = 0;
+    if (!this.onGround && !this.swimming && (this.windX !== 0 || this.windY !== 0)) {
+      wax = (this.windX - vx) * 0.9 * dt;
+      way = (this.windY - vy) * 0.9 * dt;
+    }
+    const ix = mass * (dv * sx + tangentDv * tx + (jumpDv + (thrust + swimUp) * dt) * upx + launchX + wax);
+    const iy = mass * (dv * sy + tangentDv * ty + (jumpDv + (thrust + swimUp) * dt) * upy + launchY + way);
     if (ix !== 0 || iy !== 0) {
       physics.r[0] = ix;
       physics.r[1] = iy;
@@ -507,11 +653,13 @@ export class Witch {
 
     // upright relative to local gravity: drive the angular velocity towards the up angle
     const target = Math.atan2(-upx, upy);
-    const lean = this.swimming && !wading ? -0.35 * throttle : 0;
+    // leaning into the stroke while swimming, into the wind on the ground
+    const lean = this.swimming ? -0.35 * throttle : this.onGround ? Math.max(-0.3, Math.min(0.3, windT * 0.05)) : 0;
     physics.r[0] = wrapAngle(target + lean - this.angle) * (this.swimming ? 6 : 14);
     physics.setAngularVelocity(id);
 
     // the pogo joint is rebuilt every step (the ground may be a different body)
+    const b2 = physics.b2;
     if (this.hasPogo) {
       if (b2.b2Joint_IsValid(this.pogoId)) {
         // [current length, current speed, impulse]
@@ -523,7 +671,8 @@ export class Witch {
       this.hasPogo = false;
     }
     if (hit && ground && jumpDv === 0 && launchX === 0 && launchY === 0 && !this.levitating) {
-      const weight = mass * Math.max(gmag, 2) * this.gravityScale;
+      // a weak pogo on ground too steep to stand on: she settles onto it and slides off
+      const weight = mass * Math.max(gmag, 2) * this.gravityScale * (sliding ? 0.002 : 1);
       if (ground !== this.lastGround) {
         this.pogoBase.bodyIdA = ground.id;
         this.lastGround = ground;

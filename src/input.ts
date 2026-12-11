@@ -132,7 +132,7 @@ export class Input {
   }
 
   /** on-screen touch buttons */
-  bindTouchButtons(left: HTMLElement, right: HTMLElement, jump: HTMLElement, magic: HTMLElement, pound: HTMLElement): void {
+  bindTouchButtons(left: HTMLElement, right: HTMLElement, jump: HTMLElement, magic: HTMLElement, pound: HTMLElement, use: HTMLElement): void {
     const hold = (el: HTMLElement, on: (v: boolean) => void) => {
       el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); on(true); });
       el.addEventListener('pointerup', () => on(false));
@@ -143,6 +143,7 @@ export class Input {
     hold(jump, (v) => { if (v) this.jumpQueued = true; this.jumpHeld = v; });
     hold(magic, (v) => { if (v) this.burstQueued = true; });
     hold(pound, (v) => { if (v) this.poundQueued = true; });
+    hold(use, (v) => { if (v) this.useQueued = true; });
   }
 
   get throttle(): number {

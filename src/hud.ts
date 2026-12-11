@@ -21,6 +21,9 @@ export class Hud {
   private readonly stats: HTMLPreElement;
   private readonly settingsPanel: HTMLDivElement;
   private readonly toast: HTMLDivElement;
+  private readonly prompt: HTMLDivElement;
+  private useButton: HTMLElement | null = null;
+  private promptText = '';
   private readonly touch: HTMLDivElement;
   private statsVisible: boolean;
   private acc = 0;
@@ -38,7 +41,7 @@ export class Hud {
     hint.innerHTML =
       '<b>A/D</b> or <b>←/→</b> walk · <b>Space</b> jump · <b>S</b>/<b>↓</b> ground pound · jump on a springboard to fly to another planet (hold jump to steer)<br>' +
       '<b>Hold mouse</b>: attract water (magic) · <b>right / shift</b>: repel · <b>F</b>: conjure water · ' +
-      '<b>E</b>: dam lever · <b>R</b>: refill dam · <b>wheel</b>: zoom · <b>H</b>: stats · <b>G</b>: collision + gravity overlay';
+      '<b>E</b>: dam lever, untie the boat · on the boat <b>A/D</b> sail · <b>R</b>: refill dam · <b>wheel</b>: zoom · <b>H</b>: stats · <b>G</b>: collision + gravity overlay';
     const note = el('div', 'hud note', root);
     note.textContent = 'Splashy water, sand, honey and jellies are particles (LiquidFun for Box2D v3); ' +
       'the sea around the beach planet is analytic buoyancy (b2Shape_ApplyBuoyancy).';
@@ -53,6 +56,9 @@ export class Hud {
     dam.addEventListener('click', () => game.toggleDam());
     const refill = el('button', '', bar, 'Refill dam');
     refill.addEventListener('click', () => game.resetDam());
+    const moor = el('button', '', bar, 'Re-moor boat');
+    moor.title = 'Put the beach boat back at its post, rope and all';
+    moor.addEventListener('click', () => game.boat.remoor());
     const reset = el('button', '', bar, 'Reset all');
     reset.addEventListener('click', () => location.reload());
     const statsBtn = el('button', '', bar, 'Stats');
@@ -136,17 +142,32 @@ export class Hud {
     void loadSettings;
 
     this.toast = el('div', 'hud toast', root);
+    this.prompt = el('div', 'hud prompt', root);
+    this.prompt.style.display = 'none';
     this.touch = el('div', 'hud touch', root);
     if (matchMedia('(pointer: coarse)').matches) this.touch.classList.add('show');
   }
 
-  touchButtons(): [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement] {
+  touchButtons(): [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement] {
     const l = el('button', 'tl', this.touch, '◀');
     const r = el('button', 'tr', this.touch, '▶');
     const j = el('button', 'tj', this.touch, '⤒');
     const m = el('button', 'tm', this.touch, '✦');
     const p = el('button', 'tp', this.touch, '⤓');
-    return [l, r, j, m, p];
+    // the hand: use what is in reach (the dam lever, the mooring post); shown only then
+    const u = el('button', 'tu', this.touch, '✋');
+    this.useButton = u;
+    u.style.display = 'none';
+    return [l, r, j, m, p, u];
+  }
+
+  /** a context prompt (what E / the hand button does here); '' hides it. Only touches the DOM on change */
+  setPrompt(text: string): void {
+    if (text === this.promptText) return;
+    this.promptText = text;
+    this.prompt.textContent = text;
+    this.prompt.style.display = text ? '' : 'none';
+    if (this.useButton) this.useButton.style.display = text && text.includes('E') ? '' : 'none';
   }
 
   toggleStats(): void {
@@ -155,6 +176,16 @@ export class Hud {
     this.game.renderer.timers.enabled = this.statsVisible;
     // Box2D's own step profile (its clock reads produce garbage) only while the stats are shown
     this.game.physics.setProfiling(this.statsVisible);
+  }
+
+  /** particles per region system (paused systems in brackets) */
+  private particleLine(): string {
+    let total = 0, text = '';
+    for (const p of this.game.systemList) {
+      total += p.count;
+      text += p.paused ? ` [${p.name} ${p.count}]` : ` ${p.name} ${p.count}`;
+    }
+    return `${total} particles:${text}`;
   }
 
   /** Box2D's b2World_GetProfile (profiling is enabled while the stats are shown) */
@@ -205,9 +236,9 @@ export class Hud {
     this.stats.textContent =
       `${this.fps.toFixed(0)} fps, ${this.sps.toFixed(0)} steps/s (${g.settings.physicsHz} Hz, cap ${g.settings.fpsCap || 'none'})\n` +
       `physics step ${g.stepMsAvg.toFixed(2)} ms · gravity loop ${g.gravityMsAvg.toFixed(2)} ms · whole step ${g.particleMsAvg.toFixed(2)} ms\n` +
-      `render CPU ${g.frameMs.toFixed(2)} ms · ${g.particles.count} particles (max ${g.particles.maxCount}) · waterfall loop ${loop}\n` +
+      `render CPU ${g.frameMs.toFixed(2)} ms · ${this.particleLine()} · waterfall loop ${loop}\n` +
       `${gpu}\n` +
-      `box2d ${g.loaded.flavour}, ${g.loaded.threads ? g.loaded.threads + ' workers' : '1 thread'} · particle iterations ${g.particles.iterationCount} · fluid ${g.renderer.floatTargets ? 'RGBA16F' : 'RGBA8'}\n` +
+      `box2d ${g.loaded.flavour}, ${g.loaded.threads ? g.loaded.threads + ' workers' : '1 thread'} · particle iterations ${g.systems.escher.iterationCount} · fluid ${g.renderer.floatTargets ? 'RGBA16F' : 'RGBA8'}\n` +
       (mem ? `JS heap ${(mem.usedJSHeapSize / 1048576).toFixed(1)} MB, growth ~${(this.heapRate / 1024).toFixed(1)} KB/s (${(this.heapRate / Math.max(1, this.fps) / 1024).toFixed(2)} KB/frame)\n` : '') +
       `wasm heap ${(g.physics.mem.heapBytes() / 1048576).toFixed(0)} MB, growths since start ${g.heapGrowths} · dropped ${g.loop.droppedMs.toFixed(0)} ms\n` +
       this.profileLine();

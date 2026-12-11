@@ -1,6 +1,8 @@
-// The particle system (LiquidFun for Box2D v3): one system holds water, paint, honey, sand and
-// jellies so they all interact. Different behaviour comes from per-particle flags; the material code
-// in the colour alpha byte (see materials.ts) drives gravity tweaks and rendering.
+// A particle system (LiquidFun for Box2D v3). Each planet (region) has its own system: particles of
+// one system interact with each other and with every body, but not with other systems' particles, so
+// a region whose system is far outside the camera's view is paused (b2ParticleSystem_SetPaused) and
+// its field pass and rendering are skipped. Different behaviour comes from per-particle flags; the
+// material code in the colour alpha byte (see materials.ts) drives gravity tweaks and rendering.
 //
 // The particle buffers are read in place: b2ParticleSystem_GetBufferOffsets reports their byte offsets
 // in wasm memory after every step and after creating particles (both can move them, and the step
@@ -43,8 +45,46 @@ export interface GroupOptions {
   canBeEmpty?: boolean;
 }
 
+export interface SystemOptions {
+  name: string;
+  radius: number;
+  maxCount: number;
+  /** step dt (for the iteration count) */
+  dt: number;
+  /** region (centre and radius) for pausing when far outside the view */
+  cx: number;
+  cy: number;
+  regionRadius: number;
+  destroyByAge?: boolean;
+  viscousStrength?: number;
+  surfaceTension?: number;
+  pressureStrength?: number;
+  repulsiveStrength?: number;
+  staticPressureStrength?: number;
+  dampingStrength?: number;
+  density?: number;
+}
+
 export class Particles {
+  readonly name: string;
   readonly systemId: b2ParticleSystemId;
+  /** the region this system lives in: paused when it is far outside the camera's view */
+  readonly cx: number;
+  readonly cy: number;
+  readonly regionRadius: number;
+  paused = false;
+  /** seconds the region has been out of view */
+  hiddenTime = 0;
+  /**
+   * called after each step with the buffers (and the step's contacts) fresh: per region behaviour
+   * (lava and water, rain splashes). Contacts are read after the step: creating particles before the
+   * next one invalidates them.
+   */
+  onStep: (() => void) | null = null;
+  /** called when the system is unpaused (lifetimes aged while it was paused: emitters refill) */
+  onResume: (() => void) | null = null;
+  /** int32 output of GetBufferOffsets: byte offsets of the other buffers (contacts, flags...) */
+  offsetsIndex = 0;
   readonly radius: number;
   readonly maxCount: number;
   readonly stride: number;
@@ -61,7 +101,7 @@ export class Particles {
   readonly emitters: Emitter[] = [];
   /** int32 output block of b2ParticleSystem_GetBufferOffsets (malloc'ed once) */
   private readonly offsets: number;
-  private readonly slot;
+  readonly slot;
   private readonly bufferFlag;
   private readonly random = rng(7);
   private burstX = 0;
@@ -70,30 +110,36 @@ export class Particles {
   readonly flags;
   createdTotal = 0;
 
-  constructor(private readonly physics: Physics, radius: number, maxCount: number, dt: number) {
+  constructor(private readonly physics: Physics, o: SystemOptions) {
     const b2 = physics.b2;
+    const radius = o.radius, maxCount = o.maxCount;
+    this.name = o.name;
+    this.cx = o.cx;
+    this.cy = o.cy;
+    this.regionRadius = o.regionRadius;
     this.flags = b2.b2ParticleFlag;
     const def = b2.b2DefaultParticleSystemDef();
     def.radius = radius;
     def.maxCount = maxCount;
     def.gravityScale = 0;
-    def.density = 1.2;
-    def.dampingStrength = 0.6;
-    def.pressureStrength = 0.06;
-    def.viscousStrength = 0.6;
+    def.density = o.density ?? 1.2;
+    def.dampingStrength = o.dampingStrength ?? 0.6;
+    def.pressureStrength = o.pressureStrength ?? 0.06;
+    def.viscousStrength = o.viscousStrength ?? 0.6;
     def.powderStrength = 0.45;
     def.elasticStrength = 0.35;
     def.springStrength = 0.3;
-    def.surfaceTensionPressureStrength = 0.15;
-    def.surfaceTensionNormalStrength = 0.15;
+    def.surfaceTensionPressureStrength = o.surfaceTension ?? 0.15;
+    def.surfaceTensionNormalStrength = o.surfaceTension ?? 0.15;
+    def.repulsiveStrength = o.repulsiveStrength ?? 1;
+    def.staticPressureStrength = o.staticPressureStrength ?? 0.2;
     def.colorMixingStrength = 0.15;
     def.ejectionStrength = 0.5;
-    def.destroyByAge = false;
+    def.destroyByAge = o.destroyByAge ?? false;
     def.lifetimeGranularity = 1 / 30;
-    def.iterationCount = b2.b2CalculateParticleIterations(10, radius, dt);
+    def.iterationCount = b2.b2CalculateParticleIterations(10, radius, o.dt);
     this.systemId = b2.b2CreateParticleSystem(physics.worldId, def);
     def.delete();
-    physics.systemId = this.systemId;
     this.radius = radius;
     this.maxCount = maxCount;
     this.stride = 0.75 * 2 * radius;
@@ -116,6 +162,7 @@ export class Particles {
     const mem = this.physics.mem;
     mem.refresh();
     const i32 = mem.i32, o = this.offsets >> 2, S = this.slot;
+    this.offsetsIndex = o;
     this.count = count;
     this.positions = i32[o + S.positions] >> 2;
     this.velocities = i32[o + S.velocities] >> 2;
@@ -207,8 +254,20 @@ export class Particles {
     return index >= 0;
   }
 
+  /** pause (far outside the view) or resume; resuming lets the region refill what aged away */
+  setPaused(paused: boolean): void {
+    if (paused === this.paused) return;
+    this.paused = paused;
+    this.physics.b2.b2ParticleSystem_SetPaused(this.systemId, paused);
+    if (!paused) {
+      this.readBuffers(false);
+      if (this.onResume) this.onResume();
+    }
+  }
+
   /** before each step: emitters, bursts, then the gravity pass over fresh views */
   preStep(mouse: Attractor): void {
+    if (this.paused) return;
     const dt = clock[1];
     const b2 = this.physics.b2;
     const id = this.systemId;
@@ -268,13 +327,42 @@ export class Particles {
     this.physics.field.applyToParticles(mem.f32, this.positions, this.velocities, mem.u8, this.colors, this.count, mouse);
     if (this.splashPending) {
       this.splashPending = false;
-      this.physics.field.splash(mem.f32, this.positions, this.velocities, this.count, this.splashX, this.splashY, 3, this.splashSpeed);
+      this.physics.field.splash(mem.f32, this.positions, this.velocities, this.count, this.splashX, this.splashY, this.splashRadius, this.splashSpeed);
     }
   }
 
+  /** after each step: fresh offsets and the region's contact hook */
+  postStep(): void {
+    if (this.paused || !this.onStep) return;
+    this.readBuffers(false);
+    this.onStep();
+  }
+
+  /** radius of the next splash */
+  splashRadius = 3;
+
   /** after the last step of a frame: buffer offsets for rendering */
   refreshViews(): void {
-    this.readBuffers(false);
+    if (!this.paused) this.readBuffers(false);
+  }
+
+  /** is (x, y) inside this system's region (plus a margin)? */
+  contains(x: number, y: number, margin: number): boolean {
+    const dx = x - this.cx, dy = y - this.cy, r = this.regionRadius + margin;
+    return dx * dx + dy * dy < r * r;
+  }
+
+  /** emit one particle: arguments in emitArgs (x, y, vx, vy, r, g, b, material, flags, lifetime) */
+  get emitArgs(): Float64Array {
+    return this.ea;
+  }
+
+  /** emit one particle from emitArgs; false when the system is full */
+  emit(): boolean {
+    if (this.count >= this.maxCount - 8) return false;
+    const ok = this.emitOne();
+    if (ok) this.count++;
+    return ok;
   }
 
   /** grid of points (stride apart) inside a polygon, as interleaved world coordinates */

@@ -140,6 +140,19 @@ html, body {
 .hud.touch .tj { right: 16px; }
 .hud.touch .tm { right: 92px; }
 .hud.touch .tp { right: 16px; bottom: 92px; }
+.hud.touch .tu { right: 92px; bottom: 92px; }
+.hud.prompt {
+  left: 50%;
+  bottom: 140px;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 14px;
+  background: rgba(20, 14, 40, 0.72);
+  color: #fff4d8;
+  font-size: 14px;
+  pointer-events: none;
+  white-space: nowrap;
+}
 #loading {
   position: fixed;
   inset: 0;

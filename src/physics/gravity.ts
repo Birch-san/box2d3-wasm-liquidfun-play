@@ -22,15 +22,30 @@
 // counts, all in one tight loop over the zero-copy position/velocity/colour views.
 
 import { clock } from '../math';
-import { MAT_GOO, MAT_JELLY0, MAT_JELLY_COUNT, MAT_SAND, isWaterLike } from './materials';
+import { MAT_GOO, MAT_JELLY0, MAT_JELLY_COUNT, MAT_LAVA, MAT_SAND, isWaterLike } from './materials';
 
 // layout of one source in the flat array
 const CX = 0, CY = 1, R = 2, AX = 3, AY = 4, BX = 5, BY = 6, CR = 7, SMOOTH = 8, G0 = 9, INNER = 10, OUTER = 11,
   SWIRL = 12, DRAG = 13, OCEAN = 14, SURF_AMP = 15, SURF_ANGLE = 16, SURF_HALF = 17, SURF_PERIOD = 18, REACH2 = 19;
 const STRIDE = 20;
 const MAX_SOURCES = 16;
+
+// wind sources (a tree blowing, or inhaling): mouth x, y, direction x, y, cos of the cone half angle,
+// range, speed (m/s, negative: a sink towards the mouth), swirl (m/s, tangential part of a sink),
+// strength 0..1 (animated), planet centre x, y (the wind follows the planet's curvature)
+export const enum Wind {
+  X = 0, Y = 1, DX = 2, DY = 3, COS = 4, RANGE = 5, SPEED = 6, SWIRL = 7, ON = 8, PX = 9, PY = 10,
+}
+const W_X = Wind.X, W_Y = Wind.Y, W_DX = Wind.DX, W_DY = Wind.DY, W_COS = Wind.COS, W_RANGE = Wind.RANGE,
+  W_SPEED = Wind.SPEED, W_SWIRL = Wind.SWIRL, W_ON = Wind.ON, W_PX = Wind.PX, W_PY = Wind.PY;
+export const WIND_STRIDE = 11;
+const MAX_WINDS = 4;
+/** how fast particles take on the wind's velocity (1/s) */
+const WIND_GRIP = 2.2;
 /** dominance length scale (m): how sharply the nearest planet takes over */
 const TAU = 0.6;
+/** metres of advantage for the home planet in Mizuha's own field samples */
+const HOME_BIAS = 2.6;
 
 export interface SourceDef {
   x: number;
@@ -80,6 +95,8 @@ export class GravityField {
   gy = 0;
   /** index of the dominant source at the last sample, -1 if none */
   dominant = -1;
+  /** a source favoured by sample() (Mizuha's home planet; -1 for everything else) */
+  home = -1;
   /** outputs of nearest(): unit direction towards the nearest planet surface, and its height */
   readonly near = new Float64Array(3);
 
@@ -91,6 +108,20 @@ export class GravityField {
   probeCount = 0;
   probeVx = 0;
   probeVy = 0;
+
+  /** wind sources (WIND_STRIDE values each), animated by their owners every step */
+  readonly winds = new Float64Array(MAX_WINDS * WIND_STRIDE);
+  windCount = 0;
+  private readonly activeWinds = new Int32Array(MAX_WINDS);
+  /** output of windAt(): the wind velocity at `at` */
+  readonly wind = new Float64Array(2);
+
+  /** lava particles near the probe in the last pass (Mizuha gets bounced out of lava) */
+  probeLava = 0;
+  private pcAcc = 0;
+  private pvxAcc = 0;
+  private pvyAcc = 0;
+  private lavaAcc = 0;
 
   // outputs of the particle pass
   readonly sourceCounts = new Int32Array(MAX_SOURCES);
@@ -187,10 +218,13 @@ export class GravityField {
     const d = this.data, ev = this.ev;
     let gx = 0, gy = 0, wsum = 0, best = 0;
     this.dominant = -1;
+    const home = this.home;
     for (let s = 0, o = 0; s < this.count; s++, o += STRIDE) {
       if (!this.evaluate(o)) continue;
       const nx = ev[0], ny = ev[1], h = ev[2], f = ev[3];
-      const w = f * Math.exp(-(h > -3 ? h : -3) / TAU);
+      // the home planet (Mizuha's) counts as if she were HOME_BIAS metres closer to it: hysteresis,
+      // so an ordinary jump does not hand her over to a planet that hangs close overhead
+      const w = f * Math.exp(-((h > -3 ? h : -3) - (s === home ? HOME_BIAS : 0)) / TAU);
       const g = d[o + G0] * f, sw = d[o + SWIRL] * f;
       gx += w * (-nx * g - ny * sw);
       gy += w * (-ny * g + nx * sw);
@@ -216,6 +250,92 @@ export class GravityField {
     }
     this.gx = gx;
     this.gy = gy;
+  }
+
+  addWind(x: number, y: number, range: number, halfAngle: number, speed: number, swirl: number, px: number, py: number): number {
+    const o = this.windCount * WIND_STRIDE;
+    const w = this.winds;
+    w[o + W_X] = x;
+    w[o + W_Y] = y;
+    w[o + W_DX] = 1;
+    w[o + W_DY] = 0;
+    w[o + W_COS] = Math.cos(halfAngle);
+    w[o + W_RANGE] = range;
+    w[o + W_SPEED] = speed;
+    w[o + W_SWIRL] = swirl;
+    w[o + W_ON] = 0;
+    w[o + W_PX] = px;
+    w[o + W_PY] = py;
+    return this.windCount++;
+  }
+
+  /**
+   * Wind velocity at (at[0], at[1]) into wind[0..1] (zero outside every active cone). The same field
+   * acts on particles (in the pass), on light bodies (b2Shape_ApplyWindFrom) and on Mizuha.
+   */
+  windAt(): void {
+    // (the position is read here, not passed: double arguments of a call V8 does not inline get boxed)
+    const x = this.at[0], y = this.at[1];
+    let wx = 0, wy = 0;
+    const W = this.winds;
+    for (let k = 0, o = 0; k < this.windCount; k++, o += WIND_STRIDE) {
+      const on = W[o + W_ON];
+      if (on <= 0) continue;
+      const dx = x - W[o + W_X], dy = y - W[o + W_Y];
+      const d2 = dx * dx + dy * dy;
+      const range = W[o + W_RANGE];
+      if (d2 > range * range || d2 < 1e-4) continue;
+      const d = Math.sqrt(d2);
+      const speed = W[o + W_SPEED];
+      if (speed >= 0) {
+        // a cone in front of the mouth: falls off with distance and angle
+        const c = (dx * W[o + W_DX] + dy * W[o + W_DY]) / d;
+        const cosHalf = W[o + W_COS];
+        if (c < cosHalf) continue;
+        let a = (c - cosHalf) / (1 - cosHalf);
+        a = a > 0.5 ? 1 : a * 2;
+        const f = on * a * (1 - d / range) * speed;
+        // along the planet's curvature: the tangent at the point, oriented like the blow direction
+        const qx = x - W[o + W_PX], qy = y - W[o + W_PY];
+        const ql = Math.sqrt(qx * qx + qy * qy) || 1;
+        let tx = -qy / ql, ty = qx / ql;
+        if (tx * W[o + W_DX] + ty * W[o + W_DY] < 0) {
+          tx = -tx;
+          ty = -ty;
+        }
+        wx += (0.45 * dx / d + 0.75 * tx) * f;
+        wy += (0.45 * dy / d + 0.75 * ty) * f;
+      } else {
+        // a sink (inhaling) with a swirl around the mouth, fading to calm right at the mouth so what it
+        // catches circles there instead of piling up
+        const near = d < 1.2 ? d / 1.2 : 1;
+        const f = on * (1 - d / range) * near;
+        wx += (speed * dx / d - W[o + W_SWIRL] * dy / d) * f;
+        wy += (speed * dy / d + W[o + W_SWIRL] * dx / d) * f;
+      }
+    }
+    this.wind[0] = wx;
+    this.wind[1] = wy;
+  }
+
+  /** reset the per-step accumulators (before the systems' passes) */
+  beginPass(): void {
+    this.sourceCounts.fill(0);
+    this.jellySums.fill(0);
+    this.pcAcc = 0;
+    this.pvxAcc = 0;
+    this.pvyAcc = 0;
+    this.lavaAcc = 0;
+    this.particlePassMs = 0;
+  }
+
+  /** after all systems' passes: the swimming probe's results */
+  endPass(): void {
+    const pc = this.pcAcc;
+    this.probeCount = pc;
+    this.probeVx = pc > 0 ? this.pvxAcc / pc : 0;
+    this.probeVy = pc > 0 ? this.pvyAcc / pc : 0;
+    this.probeLava = this.lavaAcc;
   }
 
   /**
@@ -254,10 +374,14 @@ export class GravityField {
     const d = this.data, ev = this.ev, at = this.at;
     const n = this.count;
     const counts = this.sourceCounts;
-    counts.fill(0);
     const jelly = this.jellySums;
-    jelly.fill(0);
     const time = this.time;
+    // the active wind sources (their maths is written inline in the loop below: a call per particle
+    // with double arguments would box them)
+    let nWind = 0;
+    const active = this.activeWinds, W = this.winds;
+    for (let k = 0; k < this.windCount; k++) if (W[k * WIND_STRIDE + W_ON] > 0) active[nWind++] = k * WIND_STRIDE;
+    let lc = 0;
     const mMode = mouse.mode, mx = mouse.x, my = mouse.y, mR = mouse.radius, mR2 = mR * mR, mS = mouse.strength;
     const px0 = this.probe[0], py0 = this.probe[1], pr2 = this.probe[2];
     let pc = 0, pvx = 0, pvy = 0;
@@ -374,6 +498,49 @@ export class GravityField {
         gy -= y * g;
       }
 
+      let wsx = 0, wsy = 0, windHit = false;
+      for (let k = 0; k < nWind; k++) {
+        // (same field as windAt())
+        const o = active[k];
+        const dx = x - W[o + W_X], dy = y - W[o + W_Y];
+        const d2 = dx * dx + dy * dy;
+        const range = W[o + W_RANGE];
+        if (d2 > range * range || d2 < 1e-4) continue;
+        const dd = Math.sqrt(d2);
+        const speed = W[o + W_SPEED], on = W[o + W_ON];
+        let wx = 0, wy = 0;
+        if (speed >= 0) {
+          const c = (dx * W[o + W_DX] + dy * W[o + W_DY]) / dd;
+          const cosHalf = W[o + W_COS];
+          if (c < cosHalf) continue;
+          let a = (c - cosHalf) / (1 - cosHalf);
+          a = a > 0.5 ? 1 : a * 2;
+          const f = on * a * (1 - dd / range) * speed;
+          const qx = x - W[o + W_PX], qy = y - W[o + W_PY];
+          const ql = Math.sqrt(qx * qx + qy * qy) || 1;
+          let tx = -qy / ql, ty = qx / ql;
+          if (tx * W[o + W_DX] + ty * W[o + W_DY] < 0) {
+            tx = -tx;
+            ty = -ty;
+          }
+          wx = (0.45 * dx / dd + 0.75 * tx) * f;
+          wy = (0.45 * dy / dd + 0.75 * ty) * f;
+        } else {
+          const near = dd < 1.2 ? dd / 1.2 : 1;
+          const f = on * (1 - dd / range) * near;
+          wx = (speed * dx / dd - W[o + W_SWIRL] * dy / dd) * f;
+          wy = (speed * dy / dd + W[o + W_SWIRL] * dx / dd) * f;
+        }
+        wsx += wx;
+        wsy += wy;
+        windHit = true;
+      }
+      if (windHit) {
+        const grip = mat === MAT_GOO || mat === MAT_LAVA ? 0.15 : WIND_GRIP;
+        gx += (wsx - vx) * grip;
+        gy += (wsy - vy) * grip;
+      }
+
       if (mMode !== 0) {
         const dx = mx - x, dy = my - y;
         const dist2 = dx * dx + dy * dy;
@@ -414,6 +581,9 @@ export class GravityField {
           pvx += vx;
           pvy += vy;
         }
+      } else if (mat === MAT_LAVA) {
+        const dx = x - px0, dy = y - py0;
+        if (dx * dx + dy * dy < pr2) lc++;
       }
       if (isJelly) {
         const j = (mat - MAT_JELLY0) * JELLY_STRIDE;
@@ -427,10 +597,11 @@ export class GravityField {
         jelly[j + 7] += x * y;
       }
     }
-    this.probeCount = pc;
-    this.probeVx = pc > 0 ? pvx / pc : 0;
-    this.probeVy = pc > 0 ? pvy / pc : 0;
-    this.particlePassMs = performance.now() - t0;
+    this.pcAcc += pc;
+    this.pvxAcc += pvx;
+    this.pvyAcc += pvy;
+    this.lavaAcc += lc;
+    this.particlePassMs += performance.now() - t0;
   }
 
   /**
@@ -470,6 +641,6 @@ export function oceanWaves(): void {
   WAVE[2] = h;
 }
 
-const GALACTIC_INNER = 58;
-const GALACTIC_OUTER = 80;
+const GALACTIC_INNER = 80;
+const GALACTIC_OUTER = 100;
 const GALACTIC_G = 3;

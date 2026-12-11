@@ -26,6 +26,8 @@ export interface Settings {
   skin: 'magical' | 'witch';
   /** draw collision outlines over the art */
   debug: boolean;
+  /** never pause the particle systems of regions out of view (for measurements: ?nopause=1) */
+  noPause: boolean;
 }
 
 export const QUALITY_SCALE: Record<Quality, number> = {
@@ -57,6 +59,7 @@ const defaults = (): Settings => ({
   debug: false,
   camTurn: 1,
   skin: 'magical',
+  noPause: false,
 });
 
 function num(value: string | null, fallback: number, min: number, max: number): number {
@@ -88,6 +91,7 @@ export function loadSettings(): Settings {
   const skin = p.get('skin');
   if (skin === 'witch' || skin === 'magical') s.skin = skin;
   if (p.has('debug')) s.debug = p.get('debug') !== '0';
+  s.noPause = p.has('nopause') && p.get('nopause') !== '0';
   return s;
 }
 

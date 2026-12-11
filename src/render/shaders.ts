@@ -46,6 +46,7 @@ uniform float u_angle;
 uniform vec2 u_half;   // half extent of the view in metres
 uniform float u_time;
 uniform float u_pxPerMetre;
+uniform vec4 u_meteors[4]; // falling meteors: world x, y, vx, vy (zero: none)
 
 vec3 stars(vec2 p, float cell, float pxPerUnit, float seed) {
   vec2 q = p / cell;
@@ -86,6 +87,26 @@ void main() {
     float f = layer[i];
     vec2 p = u_cam * f + w * (0.35 + f);
     col += stars(p, cell[i], u_pxPerMetre * (0.35 + f), float(i) * 13.0) * (0.55 + 0.25 * float(i));
+  }
+  // meteors falling on the ember planet, seen from far away: streaks across the starfield in their
+  // direction (fading out when the real one is near the view)
+  for (int i = 0; i < 4; i++) {
+    vec4 m = u_meteors[i];
+    float sp = length(m.zw);
+    if (sp < 0.5) continue;
+    vec2 d = m.xy - u_cam;
+    float far = smoothstep(16.0, 30.0, length(d));
+    if (far <= 0.0) continue;
+    vec2 P = d * 0.2;
+    vec2 dir = m.zw / sp;
+    vec2 rel = w - P;
+    float t = dot(rel, -dir);
+    float perp = abs(dot(rel, vec2(-dir.y, dir.x))) * u_pxPerMetre;
+    float L = 2.2;
+    if (t > -0.05 && t < L) {
+      float b = (1.0 - t / L) * smoothstep(1.6, 0.2, perp) * far;
+      col += vec3(1.0, 0.8, 0.55) * b * 0.9;
+    }
   }
   o = vec4(col, 1.0);
 }`;
@@ -179,6 +200,21 @@ void main() {
     // four point sparkle
     float a = max(0.0, 1.0 - abs(q.x * q.y) * 18.0 - r * 0.8) + max(0.0, 1.0 - r * 2.2) * 0.8;
     o = vec4(v_col.rgb * a * v_col.a, 0.0);
+  } else if (mode == 5) {
+    float inner = v_mode.y;
+    float t = (r - inner) / (1.0 - inner);
+    float a = r < inner ? smoothstep(inner * 0.86, inner, r) * 0.55 : exp(-t * 3.2) * (1.0 - t);
+    float side = 0.5 + 0.5 * cos(atan(-q.y, q.x) - v_col.a * 6.2831853);
+    a = max(a, 0.0) * side * side;
+    o = vec4(v_col.rgb * a * 0.6, 0.0);
+  } else if (mode == 7) {
+    // cloud puff: soft edged, lit from its top (v runs downwards)
+    float a = smoothstep(1.0, 0.5, r);
+    vec3 c = v_col.rgb * (0.78 + 0.3 * (-q.y * 0.5 + 0.5));
+    o = vec4(c * a, a) * v_col.a;
+  } else if (mode == 6) {
+    vec4 tx = texture(u_tex, v_uv);
+    o = vec4(tx.rgb * v_col.rgb, tx.a) * v_col.a;
   } else {
     // soft mist puff
     float a = smoothstep(1.0, 0.0, r);
@@ -197,6 +233,7 @@ layout(location = 3) in float a_w;
 uniform mat3 u_view;
 uniform float u_size;
 uniform vec2 u_mat;     // material range, inclusive
+uniform float u_streak; // 1: only falling rain (the crisp streak pass)
 out vec2 v_q;
 out vec3 v_col;
 out float v_foam;
@@ -215,6 +252,15 @@ void main() {
   float foam = smoothstep(4.5, 11.0, speed) + (1.0 - smoothstep(0.35, 0.95, a_w)) * 0.6;
   v_foam = mat >= 255.0 ? clamp(foam, 0.0, 1.0) : 0.0;
   vec2 p = a_p + q * u_size;
+  if (u_streak > 0.5 && speed <= 2.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  if (mat == 254.0 && speed > 2.5) {
+    // rain: a thin streak stretched along the velocity while it falls (a blob once it has pooled)
+    vec2 d = a_v / speed;
+    vec2 n = vec2(-d.y, d.x);
+    float len = 1.0 + min(speed, 16.0) * 0.16;
+    p = a_p + (d * q.y * len + n * q.x * 0.55) * u_size;
+    v_foam = 0.35;
+  }
   gl_Position = vec4((u_view * vec3(p, 1.0)).xy, 0.0, 1.0);
 }`;
 export const PARTICLE_VS = PARTICLE_VS_COMMON;
@@ -235,7 +281,9 @@ void main() {
   float w = 1.0 - r2;
   w = w * w * u_gain;
   o0 = vec4(v_col * w, w);
-  o1 = vec4(v_foam * w, 0.0, 0.0, w);
+  // green: lava (composited emissive instead of as water)
+  float lava = v_mat < 240.0 && v_mat >= 236.0 ? 1.0 : 0.0;
+  o1 = vec4(v_foam * w, lava * w, 0.0, w);
 }`;
 
 // crisp sand grains straight into the scene
@@ -249,6 +297,13 @@ uniform float u_time;
 out vec4 o;
 void main() {
   float r = length(v_q);
+  if (v_mat == 254.0) {
+    // a falling rain drop: a thin bright streak, more opaque at its head
+    float a = smoothstep(1.0, 0.3, abs(v_q.x)) * smoothstep(1.0, 0.6, abs(v_q.y)) * (0.45 + 0.35 * (v_q.y * -0.5 + 0.5));
+    if (a <= 0.01) discard;
+    o = vec4(vec3(0.72, 0.85, 1.0) * a, a * 0.85);
+    return;
+  }
   float a = smoothstep(1.0, 0.75, r);
   if (a <= 0.0) discard;
   // ambient occlusion from the particle weight (buried grains are darker) and a top-left light
@@ -309,7 +364,43 @@ void main() {
   // ------------------------------------------------ water (and paint, honey)
   vec4 W = texture(u_water, v_uv);
   float T = W.a * u_scale;
-  if (T > u_thresh * 0.4) {
+  vec4 FW = texture(u_foam, v_uv);
+  float lavaK = FW.g / max(FW.a, 1e-5);
+  // heat shimmer: lava just below this pixel on screen (the camera keeps local up at the top)
+  vec4 FB = texture(u_foam, v_uv - vec2(0.0, 0.035));
+  float heat = FB.g * u_scale * (1.0 - step(u_thresh * 0.4, T));
+  if (heat > 0.05) {
+    float c0 = cos(u_angle), s0 = sin(u_angle);
+    vec2 l0 = v_ndc * u_half;
+    vec2 w0 = u_cam + vec2(c0 * l0.x - s0 * l0.y, s0 * l0.x + c0 * l0.y);
+    float n0 = tnoise(w0 * 3.0 + vec2(0.0, -u_time * 1.6)) - 0.5;
+    vec2 wob = vec2(n0, tnoise(w0 * 2.3 - vec2(u_time, u_time * 1.3)) - 0.5) * 0.006 * min(heat, 2.0);
+    col = texture(u_scene, v_uv + wob).rgb;
+    // the glow of the lava on what is above it
+    col += vec3(1.0, 0.35, 0.08) * min(heat, 1.5) * 0.12;
+  }
+  if (lavaK > 0.5 && T > u_thresh * 0.4) {
+    // lava: opaque and emissive, hot core by thickness, a dark crust at the thin edges that drifts
+    float c = cos(u_angle), s = sin(u_angle);
+    vec2 local = v_ndc * u_half;
+    vec2 world = u_cam + vec2(c * local.x - s * local.y, s * local.x + c * local.y);
+    vec3 pc = W.rgb / max(W.a, 1e-5);
+    float surf = smoothstep(u_thresh * 0.5, u_thresh * 1.1, T);
+    float hot = smoothstep(u_thresh * 1.2, u_thresh * 5.5, T);
+    float crack = tnoise(world * 1.7 + vec2(u_time * 0.05, -u_time * 0.03));
+    float crack2 = tnoise(world * 4.1 - vec2(u_time * 0.08, u_time * 0.02));
+    float veins = pow(1.0 - abs(crack - crack2), 6.0);
+    float crust = (1.0 - hot) * smoothstep(0.35, 0.75, crack);
+    vec3 core = mix(vec3(1.0, 0.42, 0.06), vec3(1.0, 0.86, 0.38), hot * (0.6 + 0.4 * sin(u_time * 2.0 + crack * 9.0)));
+    core = mix(core, pc * 1.2, 0.25);
+    vec3 crustC = vec3(0.16, 0.06, 0.05) + vec3(1.0, 0.3, 0.05) * veins * 0.9;
+    vec3 lava = mix(core, crustC, clamp(crust * 1.3 + (1.0 - surf) * 0.5, 0.0, 0.92));
+    col = mix(col, lava, surf);
+    // soft emissive halo past the edge
+    col += vec3(1.0, 0.4, 0.1) * (1.0 - surf) * 0.25;
+  } else if (lavaK > 0.25) {
+    col += vec3(1.0, 0.35, 0.08) * smoothstep(0.0, u_thresh * 0.4, T) * 0.35;
+  } else if (T > u_thresh * 0.4) {
     vec3 pc = W.rgb / max(W.a, 1e-5);
     float surf = smoothstep(u_thresh * 0.55, u_thresh * 1.25, T);
     vec2 g = vec2(thick(v_uv + vec2(u_texel.x, 0.0)) - thick(v_uv - vec2(u_texel.x, 0.0)),

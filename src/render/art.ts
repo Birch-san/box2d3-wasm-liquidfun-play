@@ -553,4 +553,135 @@ function drawAll(a: Atlas) {
   });
   // round soft dot for sparkles etc. is procedural (sprite modes); a tiny white quad for tinted shapes
   a.add('white', 0.05, 0.05, 0.025, 0.025, (c) => poly(c, [0, 0, 0.05, 0, 0.05, 0.05, 0, 0.05], '#ffffff'));
+  drawWorldParts(a);
+}
+
+/** meteors, fruit, leaves and the tree characters' face parts */
+function drawWorldParts(a: Atlas) {
+  const line = (c: CanvasRenderingContext2D, w: number, color: string) => {
+    c.lineWidth = w;
+    c.strokeStyle = color;
+    c.stroke();
+  };
+  // a lumpy basalt rock with glowing cracks (1 unit = 0.3 m radius at scale 1)
+  a.add('meteor', 0.64, 0.64, 0.32, 0.32, (c) => {
+    const pts: number[] = [];
+    for (let i = 0; i < 11; i++) {
+      const t = (i / 11) * Math.PI * 2, r = 0.29 * (0.86 + 0.14 * Math.sin(i * 2.7));
+      pts.push(0.32 + Math.cos(t) * r, 0.32 + Math.sin(t) * r);
+    }
+    poly(c, pts, '#3a2a28', '#1c1212', 0.02);
+    ellipse(c, 0.26, 0.38, 0.12, 0.08, '#4d3833');
+    c.beginPath();
+    c.moveTo(0.16, 0.22);
+    c.lineTo(0.3, 0.3);
+    c.lineTo(0.27, 0.46);
+    c.moveTo(0.3, 0.3);
+    c.lineTo(0.46, 0.26);
+    line(c, 0.025, '#ff8a3a');
+  });
+  a.add('apple', 0.42, 0.46, 0.21, 0.2, (c) => {
+    ellipse(c, 0.21, 0.2, 0.17, 0.16, '#e2343c', '#7a1420', 0.02);
+    ellipse(c, 0.15, 0.25, 0.05, 0.035, '#ff9a9a');
+    c.beginPath();
+    c.moveTo(0.21, 0.34);
+    c.lineTo(0.23, 0.42);
+    line(c, 0.025, '#5a3a1a');
+    poly(c, [0.23, 0.4, 0.33, 0.44, 0.27, 0.37], '#5fbf4a');
+  });
+  a.add('chestnut', 0.34, 0.34, 0.17, 0.16, (c) => {
+    // a spiky husk split open round a glossy nut
+    for (let i = 0; i < 14; i++) {
+      const t = (i / 14) * Math.PI * 2;
+      c.beginPath();
+      c.moveTo(0.17 + Math.cos(t) * 0.1, 0.16 + Math.sin(t) * 0.1);
+      c.lineTo(0.17 + Math.cos(t) * 0.16, 0.16 + Math.sin(t) * 0.16);
+      line(c, 0.012, '#7a9a3a');
+    }
+    ellipse(c, 0.17, 0.16, 0.12, 0.11, '#9ab84e', '#5a7a2a', 0.015);
+    ellipse(c, 0.17, 0.15, 0.08, 0.075, '#7a3d1e', '#3d1e0e', 0.015);
+    ellipse(c, 0.15, 0.18, 0.025, 0.015, '#c88a5a');
+  });
+  // white silhouettes, tinted per leaf
+  a.add('leaf', 0.24, 0.14, 0.12, 0.07, (c) => {
+    c.beginPath();
+    c.moveTo(0.01, 0.07);
+    c.quadraticCurveTo(0.12, 0.17, 0.23, 0.07);
+    c.quadraticCurveTo(0.12, -0.03, 0.01, 0.07);
+    c.fillStyle = '#ffffff';
+    c.fill();
+    c.beginPath();
+    c.moveTo(0.02, 0.07);
+    c.lineTo(0.21, 0.07);
+    line(c, 0.008, '#c8c8c8');
+  });
+  a.add('petal', 0.14, 0.12, 0.07, 0.06, (c) => {
+    c.beginPath();
+    c.moveTo(0.07, 0.0);
+    c.quadraticCurveTo(0.15, 0.06, 0.09, 0.115);
+    c.lineTo(0.07, 0.095);
+    c.lineTo(0.05, 0.115);
+    c.quadraticCurveTo(-0.01, 0.06, 0.07, 0.0);
+    c.fillStyle = '#ffffff';
+    c.fill();
+  });
+  a.add('cheek', 0.2, 0.12, 0.1, 0.06, (c) => {
+    const g = c.createRadialGradient(0.1, 0.06, 0, 0.1, 0.06, 0.1);
+    g.addColorStop(0, 'rgba(255,120,150,0.85)');
+    g.addColorStop(1, 'rgba(255,120,150,0)');
+    c.fillStyle = g;
+    c.fillRect(0, 0, 0.2, 0.12);
+  });
+  a.add('mouthBlow', 0.14, 0.14, 0.07, 0.07, (c) => {
+    ellipse(c, 0.07, 0.07, 0.05, 0.05, '#d65a78', INK, 0.02);
+    ellipse(c, 0.07, 0.07, 0.022, 0.022, '#5a1a2a');
+  });
+  a.add('mouthWide', 0.26, 0.2, 0.13, 0.1, (c) => {
+    ellipse(c, 0.13, 0.1, 0.11, 0.085, '#6a1f30', INK, 0.02);
+    ellipse(c, 0.13, 0.06, 0.06, 0.03, '#e0607a');
+  });
+  a.add('eyeShut', 0.24, 0.12, 0.12, 0.06, (c) => {
+    c.beginPath();
+    c.moveTo(0.03, 0.07);
+    c.quadraticCurveTo(0.12, 0.0, 0.21, 0.07);
+    line(c, 0.025, INK);
+  });
+  a.add('eyeSqueeze', 0.24, 0.16, 0.12, 0.08, (c) => {
+    c.beginPath();
+    c.moveTo(0.04, 0.13);
+    c.lineTo(0.18, 0.08);
+    c.lineTo(0.04, 0.03);
+    line(c, 0.028, INK);
+  });
+  // a droopy moss moustache for Grandpa Momiji
+  a.add('moustache', 0.6, 0.2, 0.3, 0.14, (c) => {
+    for (const s of [-1, 1]) {
+      c.beginPath();
+      c.moveTo(0.3, 0.15);
+      c.bezierCurveTo(0.3 + s * 0.12, 0.2, 0.3 + s * 0.24, 0.12, 0.3 + s * 0.27, 0.02);
+      c.bezierCurveTo(0.3 + s * 0.2, 0.08, 0.3 + s * 0.1, 0.08, 0.3, 0.1);
+      c.fillStyle = '#7d9a4a';
+      c.fill();
+      c.strokeStyle = '#4a6328';
+      c.lineWidth = 0.012;
+      c.stroke();
+    }
+  });
+  a.add('zzz', 0.2, 0.2, 0.1, 0.1, (c) => {
+    c.beginPath();
+    c.moveTo(0.04, 0.16);
+    c.lineTo(0.16, 0.16);
+    c.lineTo(0.04, 0.04);
+    c.lineTo(0.16, 0.04);
+    line(c, 0.03, '#ffffff');
+  });
+  // soft bushy brows (white, tinted: leafy green for Kazehiko, white for Grandpa Momiji)
+  a.add('browsSoft', 0.5, 0.12, 0.25, 0.06, (c) => {
+    for (const s of [-1, 1]) {
+      c.beginPath();
+      c.moveTo(0.25 + s * 0.06, 0.05);
+      c.quadraticCurveTo(0.25 + s * 0.13, 0.11, 0.25 + s * 0.22, 0.05);
+      line(c, 0.04, '#ffffff');
+    }
+  });
 }

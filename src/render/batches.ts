@@ -125,6 +125,12 @@ export const enum SpriteMode {
   Atmosphere = 2,
   Sparkle = 3,
   Mist = 4,
+  /** an atmosphere brightest towards one side (the angle in the alpha byte) */
+  Seasonal = 5,
+  /** a flat tinted quad from the atlas (vertex colour multiplies the texture, alpha too) */
+  Tinted = 6,
+  /** a soft cloud puff (premultiplied, lit from the top) */
+  Cloud = 7,
 }
 
 const SPRITE_FLOATS = 6; // x, y, u, v, mode, param
