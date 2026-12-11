@@ -110,6 +110,12 @@ export const MAT_SNOWFLAKE = 233;
 export const MAT_SNOWBALL = 207;
 /** molten gold: viscous, heavy, glowing (the lava range: emissive) */
 export const MAT_GOLD = 237;
+/**
+ * cast gold: molten gold that set in the air, gum bonded into a solid lump (the lab system's gum is stiff
+ * and elastic). Kept in the lava range so it draws as one smooth mass with the molten gold; its lower red
+ * byte tells the composite to shade it as cold polished metal (no glow)
+ */
+export const MAT_GOLD_LUMP = 236;
 /** oil: lighter than water (floats as a layer), viscous; dark with a thin-film sheen */
 export const MAT_OIL = 241;
 /** thick paint on the atelier (colour mixing, glossy and opaque) */
@@ -142,6 +148,8 @@ MAT_DRAG[MAT_SNOWFLAKE] = 1.2;
 MAT_GRAVITY[MAT_NUGGET] = 1.6;
 MAT_REST[MAT_NUGGET] = 0.5;
 MAT_GRAVITY[MAT_GOLD] = 1.7;
+MAT_GRAVITY[MAT_GOLD_LUMP] = 1.6;
+MAT_REST[MAT_GOLD_LUMP] = 0.5;
 MAT_DRAG[MAT_GOLD] = 0.6;
 MAT_GRAVITY[MAT_OIL] = 0.55;
 MAT_DRAG[MAT_OIL] = 0.3;

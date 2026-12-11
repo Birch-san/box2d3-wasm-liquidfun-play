@@ -233,6 +233,8 @@ export class Game {
       // gold (thick, cohesive), the tub's nuggets and the tap's water and its steam, the bog and its methane
       lab: sys('lab', L.x, L.y, 16, (B.gold + B.quench * 2 + B.bog + B.methane * 1.5 + 260) * scale + bursts, {
         destroyByAge: true, viscousStrength: 0.9, surfaceTension: 0.3,
+        // gum bonds hold set gold together as a lump: stiff, elastic (keeps its cast shape), hard to break
+        gumStrength: 0.5, gumPlasticity: 0, gumBreakStretch: 1.8,
       }),
       // mercury: very strong surface tension (it beads), heavy; with water and oil in the density column
       mercury: sys('mercury', L.x, L.y, 16, (B.columnMercury + B.columnWater + B.columnOil + B.dish) * scale * 1.2 + bursts, {

@@ -7,7 +7,8 @@
 //   drawn as crisp gold grains). Where molten gold touches water (the step's particle contacts, the
 //   lava -> obsidian pattern of volcano.ts) it freezes into a nugget and the water turns into steam.
 //   Gold elsewhere cools in the air: its heat is kept in its colour's blue byte (no extra buffer), which
-//   a slice of the gold loses every step; cold gold becomes nuggets too. Hot gold that touches a nugget
+//   a slice of the gold loses every step; cold gold sets into a lump: b2_gumParticle, so it bonds to
+//   the set gold it touches (the lab system's gum is stiff and elastic), drawn as cast metal. Hot gold that touches a nugget
 //   melts it back into liquid (the heat shared between them), so a pour onto the heap pools on it and
 //   runs before it sets. Nuggets in the tub stay; gold outside it (spilt, scattered, carried off) gets
 //   a lifetime, and while there is less gold than the tub's starting fill, nuggets drop back in from a
@@ -27,7 +28,7 @@ import type { Physics } from './physics/physics';
 import type { Particles } from './physics/particles';
 import type { Witch } from './physics/character';
 import { fillLab, type LabInfo } from './level/buildLab';
-import { MAT_FLAME, MAT_GOLD, MAT_MERCURY, MAT_METHANE, MAT_NUGGET, MAT_STEAM, MAT_WATER } from './physics/materials';
+import { MAT_FLAME, MAT_GOLD, MAT_GOLD_LUMP, MAT_MERCURY, MAT_METHANE, MAT_NUGGET, MAT_STEAM, MAT_WATER } from './physics/materials';
 import { SpriteMode, type SpriteBatch } from './render/batches';
 import type { Sparkles } from './render/effects';
 import { clock } from './math';
@@ -35,6 +36,8 @@ import { Sfx, sfx } from './audio/events';
 
 /** flames tracked per step for the spread (positions) */
 const MAX_FLAMES = 64;
+/** cast gold's red byte (molten gold's is 255: the composite tells them apart by it) */
+const LUMP_RED = 150;
 
 export class Lab {
   /** gold in play (molten, nuggets), basin water, steam, methane, flames after the last step */
@@ -318,13 +321,15 @@ export class Lab {
     const dx0 = info.domeX, dy0 = info.domeY, dr = info.domeR;
     const tx = info.torchX, ty = info.torchY, bx = info.burnerX, by = info.burnerY;
     const torch = this.torchLit;
-    // the tub's trim line: with more gold kept than the tub's fill, the height leaving the excess above it
+    // the tub pays for a pour: while more gold is kept than the tub's fill, the grains at the bottom of
+    // the tub go (below this line, from last step's height histogram), so a lump cast on top stays and
+    // the heap settles under it
     const hist = this.hist, histLo = info.waterLevel - 1.6, histK = 32 / (bTop - histLo), deep = info.waterLevel - 0.5;
-    let over = this.molten + this.nuggets - this.marked - info.goldTarget * 1.05, cut = bTop;
+    let over = this.molten + this.nuggets - this.marked - info.goldTarget * 1.05, low = -1;
     if (over > 0) {
-      for (let k = 31; k >= 0 && over > 0; k--) {
+      for (let k = 0; k < 32 && over > 0; k++) {
         over -= hist[k];
-        cut = histLo + k / histK;
+        low = histLo + (k + 1) / histK;
       }
     }
     hist.fill(0);
@@ -344,22 +349,31 @@ export class Lab {
         if (i >= this.scan && i < end) {
           const heat = u8[co + 2];
           if (heat > 14) u8[co + 2] = heat - 1;
-          else this.freeze(i, co);
+          else this.cast(i, co);
         }
         continue;
       }
-      if (mat === MAT_NUGGET) {
+      if (mat === MAT_NUGGET || mat === MAT_GOLD_LUMP) {
         nuggets++;
-        // a grain in the tub stays; outside it gets a lifetime (blue byte 1 marks it: nugget shades keep
-        // that byte at 30..60). While pours have left more gold than the tub's fill, the highest grains
-        // in the tub get one too (cut: from last step's height histogram), so it settles back to full.
-        // A marked grain is kept again only once it is deep in the tub.
+        // a grain in the tub stays; outside it gets a lifetime (blue byte 1 marks it: nugget and cast gold
+        // shades keep that byte at 30..60), and is kept again only once it is deep in the tub. Blue byte 2:
+        // taken from the bottom of the tub to pay for a pour (on its way out)
         const px = x - P.cx, py = y - P.cy, d = Math.sqrt(px * px + py * py);
         const tag = u8[co + 2];
+        if (tag === 2) {
+          marked++;
+          continue;
+        }
         const sector = px * bc + py * bs > bCos * d;
-        const inTub = sector && (tag === 1 ? d < deep : d < cut);
+        const inTub = sector && (tag === 1 ? d < deep : d < bTop);
         if (tag === 1) marked++;
         else if (inTub) {
+          if (d < low) {
+            u8[co + 2] = 2;
+            b2.b2ParticleSystem_SetParticleLifetime(sys.systemId, i, 0.2 + (i & 3) * 0.1);
+            marked++;
+            continue;
+          }
           let k = ((d - histLo) * histK) | 0;
           k = k < 0 ? 0 : k > 31 ? 31 : k;
           hist[k]++;
@@ -498,13 +512,15 @@ export class Lab {
           quench++;
           qx = f32[pos + 2 * gold];
           qy = f32[pos + 2 * gold + 1];
-        } else if (mo === MAT_NUGGET && melt < 12) {
+        } else if ((mo === MAT_NUGGET || mo === MAT_GOLD_LUMP) && melt < 12) {
           // hot gold melts the grain it touches: the two share the heat
           const go = colors + (gold << 2), no = colors + (other << 2);
           const heat = u8[go + 2];
-          if (heat >= 40) {
+          // (only the hottest gold melts what it lands on, and melting costs it: the top of the heap melts,
+          // not the whole tub)
+          if (heat >= 70) {
             melt++;
-            const shared = heat - 8;
+            const shared = heat - 14;
             u8[go + 2] = shared;
             u8[no] = info.goldColor[0];
             u8[no + 1] = info.goldColor[1];
@@ -574,7 +590,18 @@ export class Lab {
     }
   }
 
-  /** gold freezes into a nugget (a powder grain with a lifetime) */
+  /** molten gold sets in the air: cast gold, gum bonded to the set gold it touches (a lump) */
+  private cast(i: number, co: number): void {
+    const u8 = this.physics.mem.u8, sys = this.lab;
+    const shade = (i * 13) & 15;
+    u8[co] = LUMP_RED;
+    u8[co + 1] = 104 + shade;
+    u8[co + 2] = 30 + shade;
+    u8[co + 3] = MAT_GOLD_LUMP;
+    this.physics.b2.b2ParticleSystem_SetParticleFlags(sys.systemId, i, sys.flags.b2_gumParticle);
+  }
+
+  /** gold quenched in water freezes into a nugget (a loose powder grain) */
   private freeze(i: number, co: number): void {
     const b2 = this.physics.b2, u8 = this.physics.mem.u8, sys = this.lab;
     const shade = (i * 13) & 31;

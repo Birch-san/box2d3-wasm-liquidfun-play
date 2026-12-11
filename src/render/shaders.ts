@@ -459,7 +459,11 @@ void main() {
   float lavaK = FW.g / max(FW.a, 1e-5);
   // heat shimmer: lava just below this pixel on screen (the camera keeps local up at the top)
   vec4 FB = texture(u_foam, v_uv - vec2(0.0, 0.035));
-  float heat = FB.g * u_scale * (1.0 - step(u_thresh * 0.4, T));
+  // (cast gold in the lab is in the lava range but cold: its red is low, see MAT_GOLD_LUMP)
+  vec4 WB = texture(u_water, v_uv - vec2(0.0, 0.035));
+  float coldB = inLab * smoothstep(0.85, 0.65, WB.r / max(WB.a, 1e-5));
+  float heat = FB.g * u_scale * (1.0 - step(u_thresh * 0.4, T)) * (1.0 - coldB);
+  float cold = inLab * smoothstep(0.85, 0.65, W.r / max(W.a, 1e-5));
   if (heat > 0.05) {
     float c0 = cos(u_angle), s0 = sin(u_angle);
     vec2 l0 = v_ndc * u_half;
@@ -493,12 +497,26 @@ void main() {
       vec3 gold = mix(vec3(1.0, 0.58, 0.1), vec3(1.0, 0.86, 0.36), hot * 0.7 + 0.3 * flow);
       gold += vec3(1.0, 0.97, 0.8) * pow(1.0 - abs(flow - flow2), 10.0) * 0.7;
       lava = mix(gold, vec3(0.78, 0.3, 0.04), (1.0 - surf) * 0.7);
+      if (cold > 0.0) {
+        // cast gold: polished cold metal, lit from the top left (the camera keeps local up at the top),
+        // a soft reflection of the scene, a dark rim; the molten gold blends into it as it sets
+        vec2 gg = vec2(thick(v_uv + vec2(u_texel.x, 0.0)) - thick(v_uv - vec2(u_texel.x, 0.0)),
+                       thick(v_uv + vec2(0.0, u_texel.y)) - thick(v_uv - vec2(0.0, u_texel.y)));
+        vec3 N = normalize(vec3(-gg * 2.0, 1.0));
+        float diff = max(0.0, dot(N, normalize(vec3(-0.5, 0.7, 0.6))));
+        float spec = pow(max(0.0, dot(N, normalize(vec3(-0.3, 0.5, 1.0)))), 30.0);
+        vec3 metal = vec3(0.4, 0.26, 0.06) + vec3(0.7, 0.5, 0.15) * diff + vec3(1.0, 0.95, 0.75) * spec * 1.2;
+        metal += texture(u_scene, v_uv + N.xy * 0.03).rgb * vec3(0.9, 0.72, 0.32) * 0.22;
+        metal += vec3(0.04) * (tnoise(world * 9.0) - 0.5);
+        metal = mix(metal, vec3(0.3, 0.18, 0.04), (1.0 - surf) * 0.6);
+        lava = mix(lava, metal, cold);
+      }
     }
     col = mix(col, lava, surf);
-    // soft emissive halo past the edge
-    col += vec3(1.0, 0.4 + 0.25 * inLab, 0.1) * (1.0 - surf) * 0.25;
+    // soft emissive halo past the edge (none round cast gold)
+    col += vec3(1.0, 0.4 + 0.25 * inLab, 0.1) * (1.0 - surf) * 0.25 * (1.0 - cold);
   } else if (lavaK > 0.25) {
-    col += vec3(1.0, 0.35, 0.08) * smoothstep(0.0, u_thresh * 0.4, T) * 0.35;
+    col += vec3(1.0, 0.35, 0.08) * smoothstep(0.0, u_thresh * 0.4, T) * 0.35 * (1.0 - cold);
   } else if (T > u_thresh * 0.4) {
     vec3 pc = W.rgb / max(W.a, 1e-5);
     float surf = smoothstep(u_thresh * 0.55, u_thresh * 1.25, T);
