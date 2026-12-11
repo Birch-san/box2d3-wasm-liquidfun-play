@@ -72,14 +72,16 @@ html, body {
 .hud button:hover {
   background: #2e2860;
 }
-/* the top bar: 50% bigger than the HUD's base buttons (easier to hit on a phone) */
-.hud.bar {
-  gap: 6px;
-}
-.hud.bar button {
-  font-size: 18px;
-  padding: 5px 12px;
-  border-radius: 9px;
+/* the top bar on touch screens: 50% bigger than the HUD's base buttons (a fingertip, not a mouse) */
+@media (hover: none) and (pointer: coarse) {
+  .hud.bar {
+    gap: 6px;
+  }
+  .hud.bar button {
+    font-size: 18px;
+    padding: 5px 12px;
+    border-radius: 9px;
+  }
 }
 .hud.stats {
   right: 10px;
