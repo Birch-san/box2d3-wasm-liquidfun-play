@@ -818,23 +818,39 @@ class SynthProcessor extends AudioWorkletProcessor {
         break;
       }
       case BED_GUM: {
-        // a rubbery creak: a narrow pulse whose pitch bends up as the gum stretches, its width jittered
-        // fast (the creak), through a resonant-ish lowpass
+        // A rubbery stick-slip creak. Stretching rubber doesn't hum: it grips, slips, grips, and each slip
+        // is a click that rings the material briefly. So: sparse irregular clicks, only while the gum is
+        // being pulled (the stretch is changing, not merely stretched), each exciting two damped
+        // resonators (a soft body). Harder pulling gives denser, slightly higher clicks.
         const st = b.p1s < 0 ? 0 : b.p1s > 1 ? 1 : b.p1s;
-        const target = this.magicRoot * (0.5 + 1.6 * st * st);
-        if (b.e <= 0) b.e = target;
-        b.e += (target - b.e) * 0.08;
-        const dt = b.e * INV_SR;
-        const ph = b.ph, lp = b.lp;
-        const k = 1 - Math.exp(-TWO_PI * Math.min(b.e * 5, 6000) * INV_SR);
+        const blockT = n * INV_SR;
+        const pull = Math.abs(b.p1s - b.a) / blockT; // stretch per second
+        b.a = b.p1s;
+        const act = Math.min(Math.max(pull * 3 - 0.15, 0), 1); // slow drips stay quiet
+        b.e += (act - b.e) * (act > b.e ? 0.3 : 0.08);
+        const activity = b.e;
+        const lp = b.lp;
+        const f1 = 230 + 260 * st, f2 = f1 * 2.73;
+        const w1 = TWO_PI * f1 * INV_SR, w2 = TWO_PI * f2 * INV_SR;
+        const r1 = Math.exp(-Math.PI * 70 * INV_SR), r2 = Math.exp(-Math.PI * 160 * INV_SR);
+        const c1 = 2 * r1 * Math.cos(w1), d1 = r1 * r1, c2 = 2 * r2 * Math.cos(w2), d2 = r2 * r2;
+        const s1 = Math.sin(w1), s2 = Math.sin(w2);
         for (let i = 0; i < n; i++) {
-          if ((i & 15) === 0) b.f = 0.08 + 0.12 * (white() * 0.5 + 0.5);
-          const s = pulse(ph[0], b.f, dt);
-          ph[0] += dt;
-          if (ph[0] >= 1) ph[0] -= 1;
-          lp[0] += (s - lp[0]) * k;
-          lp[1] += (lp[0] - lp[1]) * k;
-          const y = lp[1] * 1.6;
+          let x = 0;
+          if (activity > 0.04) {
+            b.f -= INV_SR;
+            if (b.f <= 0) {
+              x = (0.55 + 0.45 * (white() * 0.5 + 0.5)) * Math.min(1, activity * 1.5);
+              b.f = (0.4 + 1.2 * (white() * 0.5 + 0.5)) / (7 + 38 * activity);
+            }
+          }
+          const y1 = c1 * lp[0] - d1 * lp[1] + x * s1;
+          lp[1] = lp[0];
+          lp[0] = y1;
+          const y2 = c2 * lp[2] - d2 * lp[3] + x * s2;
+          lp[3] = lp[2];
+          lp[2] = y2;
+          const y = (y1 * 0.9 + y2 * 0.35) * 2.2;
           L[i] += y * gl;
           R[i] += y * gr;
         }
