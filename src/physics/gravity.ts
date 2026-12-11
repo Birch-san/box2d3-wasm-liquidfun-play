@@ -203,10 +203,11 @@ export class GravityField {
     return this.count++;
   }
 
-  /** signed distance and outward normal of rounded box q of source o at (x, y), into bev */
+  /** signed distance and outward normal of rounded box q at (at[0], at[1]), into bev (no double arguments) */
   private readonly bev = new Float64Array(3);
-  private box(q: number, x: number, y: number): void {
+  private box(q: number): void {
     const d = this.data, bev = this.bev;
+    const x = this.at[0], y = this.at[1];
     const c = d[q + 4], s = d[q + 5], rr = d[q + 6];
     const rx = x - d[q], ry = y - d[q + 1];
     const lx = c * rx + s * ry, ly = -s * rx + c * ry;
@@ -235,10 +236,9 @@ export class GravityField {
   /** the boxes' union (evaluate()'s first half for KIND_BOXES): ev[0..2] = normal, height */
   private evaluateBoxes(o: number): void {
     const d = this.data, ev = this.ev, bev = this.bev;
-    const x = this.at[0], y = this.at[1];
-    this.box(o + BOX0, x, y);
+    this.box(o + BOX0);
     const h1 = bev[0], n1x = bev[1], n1y = bev[2];
-    this.box(o + BOX0 + BOX_STRIDE, x, y);
+    this.box(o + BOX0 + BOX_STRIDE);
     const h2 = bev[0], n2x = bev[1], n2y = bev[2];
     const k = d[o + BOX_SMOOTH];
     let m = 0.5 + 0.5 * (h2 - h1) / k;

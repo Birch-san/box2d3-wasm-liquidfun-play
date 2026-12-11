@@ -20,26 +20,38 @@ import { MAT_WATER } from './physics/materials';
 
 export class Well {
   /** water levels above the corner (well arm, corridor arm), the column's level, all in metres */
-  wellLevel = 0;
-  corridorLevel = 0;
-  columnLevel = 0;
+  wellLevel = 0.5;
+  corridorLevel = 0.5;
+  columnLevel = 0.5;
   /** mean particle weight (density) near the bottom: tube (static pressure), column (plain) */
-  tubeWeight = 0;
-  columnWeight = 0;
+  tubeWeight = 0.5;
+  columnWeight = 0.5;
   /** her depth below the well's water (0 at or above it), and the deepest so far */
-  depth = 0;
-  maxDepth = 0;
+  depth = 0.5;
+  maxDepth = 0.5;
   /** she is near enough for the readout */
   near = false;
-  private timer = 0;
   private gulped = false;
-  private textTimer = 0;
+  private textTimer = 0.5;
   text = '';
 
   constructor(private readonly physics: Physics, private readonly sys: Particles, readonly info: EllInfo,
     private readonly witch: Witch) {
     // after each step of the well's system, with its buffers fresh (only while it runs)
     sys.onStep = () => this.postStep();
+    this.target = physics.b2.b2ParticleSystem_GetParticleCount(sys.systemId);
+    this.accV = this.accH = this.accC = -1e9;
+    this.accTW = this.accCW = 0;
+    // (fractions at first, zeroed here: a field first stored as a small integer and later as a
+    // fraction changes representation, which deoptimises the code using it)
+    this.wellLevel = 0;
+    this.corridorLevel = 0;
+    this.columnLevel = 0;
+    this.tubeWeight = 0;
+    this.columnWeight = 0;
+    this.depth = 0;
+    this.maxDepth = 0;
+    this.textTimer = 0;
   }
 
   step(ci: CharacterInput, poundHeld: boolean): void {
@@ -77,21 +89,29 @@ export class Well {
     } else if (this.depth < 1.5) this.gulped = false;
     const mx = w.x - e.mouthX, my = w.y - e.mouthY;
     this.near = inTube || mx * mx + my * my < 7 * 7;
-    this.timer -= dt;
     this.textTimer -= dt;
     this.refill();
   }
 
-  /** after the step: measure the levels and the bottom densities (twice a second) */
+  /**
+   * after every step: measure the levels and the bottom densities, a slice of the particles at a time
+   * (a whole pass every 15 steps, four times a second). Run every step it is optimised; run twice a
+   * second over every particle it stayed in V8's baseline tiers and boxed its doubles (~0.2 KB/frame).
+   * (The particles are re-sorted every step, so a pass may see a few twice and miss a few: fine for
+   * levels and means.)
+   */
   postStep(): void {
-    if (this.timer > 0) return;
-    this.timer = 0.5;
     const sys = this.sys, e = this.info;
     const f32 = this.physics.mem.f32, u8 = this.physics.mem.u8;
-    let v = -1e9, h = -1e9, c = -1e9, tw = 0, tn = 0, cw = 0, cn = 0, inTube = 0, marked = 0;
+    const n = sys.count;
+    let i = this.scan;
+    if (i >= n) i = 0;
+    const end = i + ((n / 15) | 0) + 1 < n ? i + ((n / 15) | 0) + 1 : n;
+    let v = this.accV, h = this.accH, c = this.accC, tw = this.accTW, cw = this.accCW;
+    let tn = this.accTN, cn = this.accCN, marked = 0;
     const hasW = sys.weights !== 0;
     const top = e.arm + 0.4;
-    for (let i = 0; i < sys.count; i++) {
+    for (; i < end; i++) {
       const x = f32[sys.positions + 2 * i], y = f32[sys.positions + 2 * i + 1];
       const wgt = hasW ? f32[sys.weights + i] : 0;
       const ex = x - e.kx, ey = y - e.ky;
@@ -101,14 +121,13 @@ export class Well {
       if (!tube && !column) {
         // splashed out onto the faces: it soaks away (marked once: the low bit of its red byte)
         const co = sys.colors + (i << 2);
-        if ((u8[co] & 1) === 0 && marked < 60) {
+        if ((u8[co] & 1) === 0 && marked < 8) {
           u8[co] |= 1;
           this.physics.b2.b2ParticleSystem_SetParticleLifetime(sys.systemId, i, 3 + (i & 3) * 0.5);
           marked++;
         }
         continue;
       }
-      if (tube) inTube++;
       if (column) {
         if (y > c) c = y;
         if (y < e.colBottom + 1.2) {
@@ -117,31 +136,60 @@ export class Well {
         }
         continue;
       }
-      const dx = x - e.kx, dy = y - e.ky;
-      if ((dx < 0 ? -dx : dx) < e.half + 0.1) {
-        if (dy > v) v = dy;
+      if ((ex < 0 ? -ex : ex) < e.half + 0.1) {
+        if (ey > v) v = ey;
         // the bottom of the well arm, just above the elbow (same depth as the column's bottom)
-        if (dy > 0 && dy < 1.2) {
+        if (ey > 0 && ey < 1.2) {
           tw += wgt;
           tn++;
         }
       }
-      if ((dy < 0 ? -dy : dy) < e.half + 0.1 && -dx > h && -dx < e.arm + 0.2) h = -dx;
+      if ((ey < 0 ? -ey : ey) < e.half + 0.1 && -ex > h && -ex < e.arm + 0.2) h = -ex;
     }
+    this.scan = end;
+    if (end < n) {
+      this.accV = v;
+      this.accH = h;
+      this.accC = c;
+      this.accTW = tw;
+      this.accCW = cw;
+      this.accTN = tn;
+      this.accCN = cn;
+      return;
+    }
+    // a whole pass: publish
     this.wellLevel = v;
     this.corridorLevel = h;
     this.columnLevel = c - e.colBottom;
     this.tubeWeight = tn > 0 ? tw / tn : 0;
     this.columnWeight = cn > 0 ? cw / cn : 0;
-    this.short = e.tubeTarget - inTube;
+    this.accV = -1e9;
+    this.accH = -1e9;
+    this.accC = -1e9;
+    this.accTW = 0;
+    this.accCW = 0;
+    this.accTN = 0;
+    this.accCN = 0;
+    this.scan = 0;
   }
 
-  /** particles the tube is short of (refilled a few a step from above the well's water) */
-  private short = 0;
+  private scan = 0;
+  // the pass's accumulators (fractions at first: see the constructor)
+  private accV = -0.5;
+  private accH = -0.5;
+  private accC = -0.5;
+  private accTW = 0.5;
+  private accCW = 0.5;
+  private accTN = 0;
+  private accCN = 0;
 
+  /** the system's particles at the start (the refill tops it up to this: water that soaked away) */
+  private target = 0;
+
+  /** a few particles a step from above the well's water while it is short */
   private refill(): void {
     // (before the step, not in onStep: creating particles can move the buffers the system's scan reads)
-    if (this.short <= 6 || this.sys.paused) return;
+    if (this.sys.paused || this.sys.count >= this.target - 6) return;
     const sys = this.sys, e = this.info;
     const ea = sys.emitArgs;
     const y0 = e.ky + (this.wellLevel > 0 ? this.wellLevel : e.level) + 0.35;
@@ -156,7 +204,7 @@ export class Well {
       ea[7] = MAT_WATER;
       ea[8] = sys.flags.b2_waterParticle | sys.flags.b2_staticPressureParticle;
       ea[9] = 0;
-      if (sys.emit()) this.short--;
+      sys.emit();
     }
   }
 

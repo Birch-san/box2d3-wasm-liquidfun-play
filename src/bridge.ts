@@ -42,15 +42,15 @@ export class Bridge {
   snaps = 0;
   reties = 0;
   /** largest averaged joint force in the last step, and since the last re-tie (for tuning) */
-  load = 0;
-  maxLoad = 0;
-  maxFatigue = 0;
+  load = 0.5;
+  maxLoad = 0.5;
+  maxFatigue = 0.5;
   /** 0..1: how hard the bridge is working right now (creaks) */
-  strain = 0;
+  strain = 0.5;
   /** where it is working hardest (x, y) */
   readonly strainAt = new Float64Array(2);
   /** a creak is due (raised by the sway and the load), consumed by step() into an sfx event */
-  private creakTimer = 0;
+  private creakTimer = 0.5;
   private readonly p = new Float64Array(2);
 
   constructor(private readonly physics: Physics, private readonly level: Level, private readonly witch: Witch,
@@ -60,6 +60,13 @@ export class Bridge {
     this.attached = new Uint8Array(n).fill(1);
     this.avg = new Float32Array(n);
     this.fatigue = new Float32Array(n);
+    // (fractions at first, zeroed here: a field first stored as a small integer and later as a
+    // fraction changes representation, which deoptimises the code using it)
+    this.load = 0;
+    this.maxLoad = 0;
+    this.maxFatigue = 0;
+    this.strain = 0;
+    this.creakTimer = 0;
   }
 
   get whole(): boolean {

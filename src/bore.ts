@@ -33,14 +33,13 @@ export class Bore {
   inBall = false;
   /** passes through the core (the checks count them), and the last one's speed */
   passes = 0;
-  passSpeed = 0;
+  passSpeed = 0.5;
   /** 0..1 spray (fast water out of the ball) for the rainbow, and where it is */
-  spray = 0;
+  spray = 0.5;
   readonly sprayAt = new Float64Array(2);
   /** particles in the core region at the last scan */
   core = 0;
   private side = 0;
-  private scanTimer = 0;
   private readonly R: number;
 
   constructor(private readonly physics: Physics, private readonly sys: Particles, readonly info: BoreInfo,
@@ -48,6 +47,12 @@ export class Bore {
     this.R = info.planet.radius;
     // after each step of the core's system, with its buffers fresh (only while it runs)
     sys.onStep = () => this.postStep();
+    // (fractions at first, zeroed here: a field first stored as a small integer and later as a
+    // fraction changes representation, which deoptimises the code using it)
+    this.passSpeed = 0;
+    this.spray = 0;
+    this.accX = 0;
+    this.accY = 0;
   }
 
   /** before the witch's update: the pump (it may take her jump), the drag, the whoosh */
@@ -91,24 +96,29 @@ export class Bore {
       }
     }
     if (r2 < 1.5 * 1.5 || !this.inShaft) this.side = side;
-    this.scanTimer -= dt;
     if (this.sys.paused) this.spray = 0;
     this.refill();
   }
 
-  /** after the step (the system's buffers fresh): keep the ball's water, measure the spray */
+  /**
+   * after every step (the system's buffers fresh): a slice of the particles (a whole pass every 8
+   * steps; run every step it is optimised, see Well.postStep): water out on the surface soaks away,
+   * the core's count and the spray are measured
+   */
   postStep(): void {
     const sys = this.sys;
-    if (this.scanTimer > 0) return;
-    this.scanTimer = 0.25;
     const mem = this.physics.mem;
     const f32 = mem.f32, u8 = mem.u8;
     const b = this.info;
     const cx = b.planet.cx, cy = b.planet.cy;
     const lim = b.half + 0.25, R = this.R - 0.3;
-    let core = 0, fast = 0, sx = 0, sy = 0, marked = 0;
+    const n = sys.count;
+    let i = this.scan;
+    if (i >= n) i = 0;
+    const end = i + ((n / 8) | 0) + 1 < n ? i + ((n / 8) | 0) + 1 : n;
+    let core = this.accCore, fast = this.accFast, sx = this.accX, sy = this.accY, marked = 0;
     const ch2 = (b.chamber + 0.2) * (b.chamber + 0.2);
-    for (let i = 0; i < sys.count; i++) {
+    for (; i < end; i++) {
       const x = f32[sys.positions + 2 * i] - cx, y = f32[sys.positions + 2 * i + 1] - cy;
       const u = x * b.ax + y * b.ay, v = -x * b.ay + y * b.ax;
       const r2 = x * x + y * y;
@@ -125,20 +135,40 @@ export class Bore {
       }
       // out on the surface: it soaks away (marked once: the low bit of its red byte)
       const co = sys.colors + (i << 2);
-      if ((u8[co] & 1) === 0 && marked < 60) {
+      if ((u8[co] & 1) === 0 && marked < 8) {
         u8[co] |= 1;
         this.physics.b2.b2ParticleSystem_SetParticleLifetime(sys.systemId, i, 3 + (i & 3) * 0.5);
         marked++;
       }
     }
+    this.scan = end;
+    if (end < n) {
+      this.accCore = core;
+      this.accFast = fast;
+      this.accX = sx;
+      this.accY = sy;
+      return;
+    }
     this.core = core;
-    const s = fast / 160;
-    this.spray += ((s > 1 ? 1 : s) - this.spray) * 0.35;
+    const sp = fast / 160;
+    this.spray += ((sp > 1 ? 1 : sp) - this.spray) * 0.5;
     if (fast > 0) {
       this.sprayAt[0] = cx + sx / fast;
       this.sprayAt[1] = cy + sy / fast;
     }
+    this.accCore = 0;
+    this.accFast = 0;
+    this.accX = 0;
+    this.accY = 0;
+    this.scan = 0;
   }
+
+  private scan = 0;
+  private accCore = 0;
+  private accFast = 0;
+  // (fractions at first, zeroed in the constructor: see Well)
+  private accX = 0.5;
+  private accY = 0.5;
 
   /**
    * a few particles a step back into the middle of the ball while it is short (before the step, not in

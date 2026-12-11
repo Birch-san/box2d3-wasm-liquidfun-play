@@ -23,8 +23,8 @@ export class East {
   readonly softplay: Softplay;
   readonly rainbow: RainbowPass;
   /** rain round the seasons planet (0..1, sampled), and the last splash for a little bow of its own */
-  rain = 0;
-  private rainTimer = 0;
+  rain = 0.5;
+  private rainTimer = 0.5;
   private readonly splash = new Float64Array(3);
   private wasSwimming = false;
 
@@ -36,6 +36,10 @@ export class East {
     this.softplay = new Softplay(g.physics, e.softplay, g.witch);
     this.rainbow = new RainbowPass(g.renderer);
     g.renderer.overlayPass = this.rainbow;
+    // (fractions at first, zeroed here: a field first stored as a small integer and later as a
+    // fraction changes representation, which deoptimises the code using it)
+    this.rain = 0;
+    this.rainTimer = 0;
   }
 
   /** before Mizuha's update (the gravity train's pump may take her jump; holding down keeps a dive) */

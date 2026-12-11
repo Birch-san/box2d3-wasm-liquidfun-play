@@ -28,11 +28,15 @@ export class Softplay {
   outside = 0;
   private readonly speed: Float32Array;
   private readonly v = new Float64Array(2);
-  private wakeTimer = 0;
-  private time = 0;
+  private wakeTimer = 0.5;
+  private time = 0.5;
 
   constructor(private readonly physics: Physics, readonly info: SoftplayInfo, private readonly witch: Witch) {
     this.speed = new Float32Array(info.cubes.length);
+    // (fractions at first, zeroed here: a field first stored as a small integer and later as a
+    // fraction changes representation, which deoptimises the code using it)
+    this.wakeTimer = 0;
+    this.time = 0;
   }
 
   /** the angle of (v[0], v[1]) from the pit's axis (signed, wrapped) and the radius, into v (a register) */

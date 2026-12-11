@@ -99,8 +99,8 @@ export class RainbowPass {
   /** per volume: inner radius, shadowing planet radius (0: none), planet x, y */
   readonly vol2 = new Float32Array(MAX_RAINBOW_VOLUMES * 4);
   count = 0;
-  /** how strongly anything showed last frame (for the checks) */
-  shown = 0;
+  /** how strongly anything showed last frame (for the checks; a fraction from the start, see Well) */
+  shown = 0.5;
   private readonly p: WebGLProgram;
   private readonly u: Uniforms;
   private readonly vao: WebGLVertexArrayObject;
@@ -120,6 +120,7 @@ export class RainbowPass {
     this.f3[0] = (sx / l) * Math.sin(off);
     this.f3[1] = (sy / l) * Math.sin(off);
     this.f3[2] = Math.cos(off);
+    this.shown = 0;
   }
 
   /** (in the renderer's overlay stage, blending enabled) */
