@@ -130,34 +130,46 @@ html, body {
   display: block;
 }
 /* Touch controls.
-   Size: fixed CSS pixels, no viewport units. Mobile browsers make a CSS pixel about 1/160 inch (an
-   Android dp, an iOS point), so a fixed size is about the same physical size on every phone: the walk
-   and jump buttons are 64 px (~10 mm), the secondary ones (ground pound, use, the wand's modes) 52 px
-   (~8 mm). Settings -> "Touch button size" picks small (56 / 46) or large (72 / 56).
+   Size: fixed CSS pixels. Mobile browsers make a CSS pixel about 1/160 inch (an Android dp, an iOS
+   point), so a fixed size is about the same physical size on every phone. Walk and jump are 96 px
+   (~15 mm, a thumb pad), the secondary controls (use, the spell segments) 78 px; Settings ->
+   "Touch button size" picks small (80 / 64) or large (112 / 90).
+   Portrait: four buttons share the bottom row (walk pair, ground pound, jump), so there the sizes are
+   capped to fit the screen width (about 64-80 px on phones); landscape gets the full size.
+   Ground pound is drawn smaller than jump (it is the secondary action) but its hit area is the same
+   size as jump's and centred on the same line.
    Edges: iOS holds back a touch that starts near a screen edge for a few hundred ms while it decides
    whether a system gesture is starting: the home indicator's swipe along the bottom edge (in
    landscape especially) and Safari's back / forward swipe from the left and right edges. A page cannot
    opt out (native apps use preferredScreenEdgesDeferringSystemGestures), so the buttons keep clear of
    those zones: at least 40 px from the bottom and 30 px from the sides, more in landscape on phones.
    (env(safe-area-inset-*) is 0 without viewport-fit=cover, so the margins don't rely on it.)
-   Layout: two rows at most on each side, so a short landscape screen (320 px) keeps its height:
-   left: walk buttons, the wand selector above them; right: ground pound and jump side by side, the
-   use button above jump. At 360 px wide in portrait (large size): 30 + 154 ... 138 + 30 = 352. */
+   Layout: two rows on each side. Left: walk, the spell selector above it. Right: ground pound and jump
+   side by side, the use button above jump. */
 :root {
-  --tb: 64px;
-  --ts: 52px;
+  --tb-pref: 96px;
+  --ts-pref: 78px;
   --tg: 10px;
   --tm: max(30px, env(safe-area-inset-left));
   --tmr: max(30px, env(safe-area-inset-right));
   --tmb: max(40px, env(safe-area-inset-bottom));
+  --tb: var(--tb-pref);
+  --ts: var(--ts-pref);
+  --tlabel: 16px;
 }
 :root[data-touch-size="small"] {
-  --tb: 56px;
-  --ts: 46px;
+  --tb-pref: 80px;
+  --ts-pref: 64px;
 }
 :root[data-touch-size="large"] {
-  --tb: 72px;
-  --ts: 56px;
+  --tb-pref: 112px;
+  --ts-pref: 90px;
+}
+@media (orientation: portrait) {
+  :root {
+    --tb: min(var(--tb-pref), calc((100vw - var(--tm) - var(--tmr) - 3 * var(--tg) - 16px) / 4));
+    --ts: min(var(--ts-pref), calc((100vw - var(--tm) - var(--tmr) - 3 * var(--tg) - 16px) / 4));
+  }
 }
 @media (orientation: landscape) and (max-height: 540px) {
   :root {
@@ -166,9 +178,15 @@ html, body {
     --tmb: max(48px, env(safe-area-inset-bottom));
   }
 }
+/* the key bindings are for keyboards: hide them on touch-only devices */
+@media (hover: none) and (pointer: coarse) {
+  .hud.hint {
+    display: none;
+  }
+}
 .hud.touch {
   inset: auto 0 0 0;
-  height: calc(var(--tmb) + var(--tb) + var(--tg) + var(--ts) + 20px);
+  height: calc(var(--tmb) + var(--tb) + var(--tg) + var(--tlabel) + var(--ts) + 20px);
   display: none;
 }
 .hud.touch.show {
@@ -188,28 +206,63 @@ html, body {
 /* left thumb: walk */
 .hud.touch .tl { left: var(--tm); }
 .hud.touch .tr { left: calc(var(--tm) + var(--tb) + var(--tg)); }
-/* right thumb: jump in the corner, ground pound beside it (secondary), use above jump */
+/* right thumb: jump in the corner, ground pound beside it, use above jump */
 .hud.touch .tj { right: var(--tmr); }
-.hud.touch .tp, .hud.touch .tu {
+/* ground pound: the hit area is jump-sized and on jump's centre line; only the drawn circle is smaller */
+.hud.touch .tp {
+  right: calc(var(--tmr) + var(--tb) + var(--tg));
+  z-index: 0;
+  background: none;
+  border: none;
+  font-size: calc(var(--ts) * 0.4);
+}
+.hud.touch .tp::before {
+  content: '';
+  position: absolute;
+  inset: calc((var(--tb) - var(--ts) * 0.82) / 2);
+  z-index: -1;
+  border-radius: 50%;
+  background: #1c1838cc;
+  border: 1px solid #ffffff22;
+}
+.hud.touch .tp:active::before {
+  background: #2e2860;
+}
+.hud.touch .tu {
   width: var(--ts);
   height: var(--ts);
   font-size: calc(var(--ts) * 0.42);
+  right: calc(var(--tmr) + (var(--tb) - var(--ts)) / 2);
+  bottom: calc(var(--tmb) + var(--tb) + var(--tg));
 }
-.hud.touch .tp { right: calc(var(--tmr) + var(--tb) + var(--tg)); }
-.hud.touch .tu { right: calc(var(--tmr) + (var(--tb) - var(--ts)) / 2); bottom: calc(var(--tmb) + var(--tb) + var(--tg)); }
-/* the wand selector: one segmented group above the walk buttons; attract and repel are the two halves
-   of one pill (opposites), water a segment of its own; the selected mode is lit */
+/* the spell selector: what dragging a finger does. One segmented group above the walk buttons, with a
+   "spell:" label; attract and repel are the two halves of one pill (opposites), water a segment of its
+   own; the selected spell is lit */
 .hud.touch .wand {
   position: absolute;
   left: var(--tm);
   bottom: calc(var(--tmb) + var(--tb) + var(--tg));
   display: flex;
-  gap: 6px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
   pointer-events: auto;
+}
+.hud.touch .wand .label {
+  height: var(--tlabel);
+  font-size: 13px;
+  line-height: var(--tlabel);
+  color: #fff4d8;
+  opacity: 0.85;
+  padding-left: 4px;
+}
+.hud.touch .wand .row {
+  display: flex;
+  gap: 6px;
 }
 .hud.touch .wand .pair {
   display: flex;
-  border-radius: 14px;
+  border-radius: 16px;
   overflow: hidden;
   border: 1px solid #ffffff33;
 }
@@ -221,7 +274,7 @@ html, body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1px;
+  gap: 2px;
   border: none;
   border-radius: 0;
   background: #1c1838cc;
@@ -233,14 +286,14 @@ html, body {
 }
 .hud.touch .wand .seg.water {
   border: 1px solid #ffffff33;
-  border-radius: 14px;
+  border-radius: 16px;
 }
 .hud.touch .wand .icon {
   font-size: calc(var(--ts) * 0.4);
   line-height: 1;
 }
 .hud.touch .wand .cap {
-  font-size: 10px;
+  font-size: calc(var(--ts) * 0.16);
   line-height: 1;
   opacity: 0.8;
 }
@@ -256,8 +309,8 @@ html, body {
 .hud.prompt {
   cursor: pointer;
   left: 50%;
-  /* above the second row of buttons (the wand selector, the use button) */
-  bottom: calc(var(--tmb) + var(--tb) + var(--tg) + var(--ts) + 10px);
+  /* above the second row of buttons (the spell selector, the use button) */
+  bottom: calc(var(--tmb) + var(--tb) + var(--tg) + var(--tlabel) + var(--ts) + 10px);
   transform: translateX(-50%);
   padding: 6px 14px;
   border-radius: 14px;
@@ -372,4 +425,33 @@ html, body {
   word-break: break-all;
   user-select: all;
   -webkit-user-select: all;
+}
+/* quick travel: a dialog of big destination buttons */
+.hud.dialog.travel {
+  /* wide enough for five columns: all nine destinations in two rows on a landscape phone */
+  width: min(720px, calc(100vw - 32px));
+}
+.hud.dialog.travel .dest {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 10px;
+}
+.hud.dialog.travel .dest button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 84px;
+  padding: 6px 4px;
+  border-radius: 14px;
+  font-size: 14px;
+}
+.hud.dialog.travel .dest .emoji {
+  font-size: 36px;
+  line-height: 1;
+}
+.hud.dialog.travel .dest button.here {
+  border-color: #ffd25a;
+  box-shadow: inset 0 0 0 1px #ffd25a;
 }

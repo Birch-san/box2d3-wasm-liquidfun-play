@@ -158,15 +158,16 @@ emitters. The selected mode is lit. (Desktop keeps the mouse buttons; `F` held s
 pointer the same way.) The "E / ✋ …" prompt that appears near the lever or the mooring post can also
 be clicked or tapped.
 
-**Size.** The buttons have fixed sizes in CSS pixels, with no viewport units: mobile browsers make a
-CSS pixel about 1/160 inch (an Android dp, an iOS point), so a fixed size is about the same physical
-size on every phone (CSS `mm` would not be: it is a 96 dpi reference unit). Walk and jump are 64 px
-(~10 mm), ground pound, use and the wand's segments 52 px (~8 mm); *Settings → Touch button size*
-(saved, also `?touchsize=`) picks small (56 / 46 px) or large (72 / 56 px). Each side has at most two
-rows, so a 320 px tall landscape phone keeps most of its height; in short landscape the context prompt
-moves to the free space at the bottom between the clusters (the top bar wraps down the right side
-there). Checked in emulated viewports (portrait and landscape at 360×780, 390×844, 412×915, a 820×1180
-tablet, and 568×320) at all three sizes: nothing overlaps, the edge margins hold.
+**Size.** The buttons have fixed sizes in CSS pixels: mobile browsers make a CSS pixel about 1/160
+inch (an Android dp, an iOS point), so a fixed size is about the same physical size on every phone
+(CSS `mm` would not be: it is a 96 dpi reference unit). Walk and jump are 96 px (~15 mm, a thumb pad),
+use and the spell segments 78 px; *Settings → Touch button size* (saved, also `?touchsize=`) picks small
+(80 / 64 px) or large (112 / 90 px). **Ground pound** is drawn as a smaller circle than jump (it is the
+secondary action), but its hit area is as big as jump's and centred on the same line. In **portrait**
+four buttons share the bottom row (walk ◀ ▶, ground pound, jump), so there the sizes are capped to fit
+the screen width (about 67 px on a 375 px wide phone, 81 px at 430 px); landscape gets the full size.
+The spell selector has a "spell:" label above it. The key-binding help text is hidden on touch-only
+devices (no keyboard).
 
 **Edges.** The buttons keep clear of the screen edges on purpose: **iOS holds back a touch that starts
 near an edge** for a few hundred milliseconds while it decides whether a system gesture is starting
@@ -180,8 +181,10 @@ is taken by the very next physics step. The stats overlay (the *Stats* button in
 *Show stats* at the bottom of the dialog the **threads** button opens) shows touch latency on its own
 line (`touch→frame`), so a tester on a phone can report it.
 
-The top bar has a speaker button (sound on / off), warps to every
-area, dam controls, *Re-moor boat* and settings (frame-rate cap, physics rate, particle quality, worker
+The top bar has a speaker button (sound on / off), the **threads** button, **🧭 Quick travel** (a
+dialog of big buttons, one per planet, with an emoji each; the nearest planet is outlined), the
+context buttons (*Open/close dam* and *Refill dam* only while the dam planet is the nearest planet,
+*Re-moor boat* only while the beach planet is), *Reset all*, *Stats* and settings (frame-rate cap, physics rate, particle quality, worker
 threads, build flavour, camera turn speed, character skin, resolution (adaptive or fixed), the GPU
 frame-queue guard, volume; the sound's state, key and tuning
 are shown there too).

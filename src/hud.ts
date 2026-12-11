@@ -2,7 +2,8 @@
 import type { Game } from './game';
 import { loadSettings, reloadWith, saveSettings, type GpuGuard, type Quality } from './config';
 import type { RollingStat } from './perf';
-import { WARPS } from './level/level';
+import { WARPS, type PlanetName } from './level/level';
+import type { PlanetInfo } from './level/build';
 import { isAppleMobile, isolationForced, isolationRefused } from './platform';
 
 declare global {
@@ -41,6 +42,7 @@ export class Hud {
 
   constructor(root: HTMLElement, private readonly game: Game) {
     const s = game.settings;
+    // the key bindings: hidden on touch-only devices (CSS), which have no keyboard
     const hint = el('div', 'hud hint', root);
     hint.innerHTML =
       '<b>A/D</b> or <b>←/→</b> walk · <b>Space</b> jump · <b>S</b>/<b>↓</b> ground pound · jump on a springboard to fly to another planet (hold jump to steer)<br>' +
@@ -50,6 +52,7 @@ export class Hud {
     note.textContent = 'Splashy water, sand, honey, foam, mud and jellies are particles (LiquidFun for Box2D v3); ' +
       'the sea around the beach planet is analytic buoyancy (b2Shape_ApplyBuoyancy).';
 
+    addEventListener('keydown', (e) => { if (e.key === 'Escape') this.closeDialog(); });
     const bar = el('div', 'hud bar', root);
     // the speaker: sound on / off (a tap also starts the sound on iOS: it is a user gesture)
     this.speaker = el('button', 'speaker', bar, s.muted ? '🔇' : '🔊');
@@ -61,18 +64,20 @@ export class Hud {
     threads.title = 'About threading';
     if (L0.threads === 0) threads.classList.add('off');
     threads.addEventListener('click', () => this.threadsDialog());
-    for (const w of WARPS) {
-      const b = el('button', '', bar, w.label);
-      b.title = `Visit ${w.label}`;
-      b.addEventListener('click', () => game.warp(w.name, w.angle));
-    }
-    const dam = el('button', '', bar, 'Open/close dam');
+    // quick travel: one button; the destinations open in a dialog (big buttons, rarely needed)
+    const travel = el('button', 'travel', bar, '🧭 Quick travel');
+    travel.title = 'Quick travel to another planet';
+    travel.addEventListener('click', () => this.travelDialog());
+    // context buttons: only while the planet they belong to is the nearest one (see update)
+    const dam = el('button', 'ctx', bar, 'Open/close dam');
     dam.addEventListener('click', () => game.toggleDam());
-    const refill = el('button', '', bar, 'Refill dam');
+    const refill = el('button', 'ctx', bar, 'Refill dam');
     refill.addEventListener('click', () => game.resetDam());
-    const moor = el('button', '', bar, 'Re-moor boat');
+    const moor = el('button', 'ctx', bar, 'Re-moor boat');
     moor.title = 'Put the beach boat back at its post, rope and all';
     moor.addEventListener('click', () => game.boat.remoor());
+    this.contextButtons = [[dam, 'dam'], [refill, 'dam'], [moor, 'ocean']];
+    for (const [b] of this.contextButtons) b.style.display = 'none';
     const reset = el('button', '', bar, 'Reset all');
     reset.addEventListener('click', () => location.reload());
     const statsBtn = el('button', '', bar, 'Stats');
@@ -207,9 +212,11 @@ export class Hud {
     u.style.display = 'none';
     // the wand: what dragging a finger on the canvas does. Attract and repel are one control in two
     // halves (opposites); water is a segment of its own
-    const group = el('div', 'wand', this.touch);
+    const wand = el('div', 'wand', this.touch);
+    el('div', 'label', wand, 'spell:');
+    const group = el('div', 'row', wand);
     group.setAttribute('role', 'group');
-    group.setAttribute('aria-label', 'Wand mode');
+    group.setAttribute('aria-label', 'Spell: what dragging a finger does');
     const pair = el('div', 'pair', group);
     const seg = (parent: HTMLElement, cls: string, icon: string, caption: string, title: string) => {
       const b = el('button', cls, parent);
@@ -228,16 +235,69 @@ export class Hud {
   }
 
   private dialog: HTMLDivElement | null = null;
+  /** bar buttons shown only while their planet is the nearest */
+  private contextButtons: [HTMLElement, PlanetName][] = [];
+  private nearest: PlanetName | '' = '';
+  private planetList: [PlanetName, PlanetInfo][] | null = null;
 
-  /** a closeable dialog about threading: why it is off (or on), and how to change that */
-  private threadsDialog(): void {
+  /** the planet whose surface is nearest to Mizuha (centre distance minus radius) */
+  private nearestPlanet(): PlanetName | '' {
+    const g = this.game;
+    if (!this.planetList) this.planetList = Object.entries(g.level.planets) as [PlanetName, PlanetInfo][];
+    let best: PlanetName | '' = '';
+    let bestD = Infinity;
+    const x = g.witch.x, y = g.witch.y;
+    for (let i = 0; i < this.planetList.length; i++) {
+      const [name, p] = this.planetList[i];
+      const d = Math.hypot(x - p.cx, y - p.cy) - p.radius;
+      if (d < bestD) { bestD = d; best = name; }
+    }
+    return best;
+  }
+
+  private static readonly TRAVEL_EMOJI: Partial<Record<PlanetName, string>> = {
+    orange: '🍊', tomato: '🍅', escher: '🏞️', ocean: '🏖️', dam: '🌊',
+    volcano: '☄️', weather: '🍁', bubble: '🫧', gum: '🍬',
+  };
+
+  /** quick travel: every planet as a big button in a closeable dialog */
+  private travelDialog(): void {
+    this.closeDialog();
+    const d = el('div', 'hud dialog travel', document.body);
+    this.dialog = d;
+    const close = el('button', 'close', d, '✕');
+    close.title = 'Close';
+    close.addEventListener('click', () => this.closeDialog());
+    el('h3', '', d, 'Quick travel');
+    const grid = el('div', 'dest', d);
+    for (const w of WARPS) {
+      const b = el('button', '', grid);
+      el('span', 'emoji', b, Hud.TRAVEL_EMOJI[w.name] ?? '🪐');
+      el('span', 'name', b, w.label);
+      if (w.name === this.nearest) b.classList.add('here');
+      b.title = `Travel to ${w.label}`;
+      b.addEventListener('click', () => {
+        this.closeDialog();
+        this.game.warp(w.name, w.angle);
+      });
+    }
+  }
+
+  private closeDialog(): void {
     if (this.dialog) {
       this.dialog.remove();
       this.dialog = null;
-      return;
     }
+  }
+
+  /** a closeable dialog about threading: why it is off (or on), and how to change that */
+  private threadsDialog(): void {
+    // the threads button toggles its own dialog; any other open dialog is replaced
+    const wasOpen = this.dialog?.classList.contains('threads') ?? false;
+    this.closeDialog();
+    if (wasOpen) return;
     const L = this.game.loaded;
-    const d = el('div', 'hud dialog scrollable', document.body);
+    const d = el('div', 'hud dialog threads scrollable', document.body);
     this.dialog = d;
     const close = el('button', 'close', d, '✕');
     close.title = 'Close';
@@ -386,6 +446,11 @@ export class Hud {
         (e.live ? ` · ${e.shared ? 'shared ring' : 'message batches'} · key ${m.current} (tonic ${m.tonicHz.toFixed(1)} Hz, ` +
           `${m.lastPivot >= 0 ? 'pivot ' + m.lastPivot : '12-TET'}, ${m.drift.toFixed(1)} c)` : '');
       if (this.soundInfo.textContent !== text) this.soundInfo.textContent = text;
+    }
+    const near = this.nearestPlanet();
+    if (near !== this.nearest) {
+      this.nearest = near;
+      for (const [b, planet] of this.contextButtons) b.style.display = planet === near ? '' : 'none';
     }
     const steps = g.physics.stats.steps;
     this.sps = (steps - this.lastSteps) / span;
