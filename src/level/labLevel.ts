@@ -57,7 +57,7 @@ export const MATERIALS = {
     vats: { angle: 0.12, half: 0.55, depth: 0.78, gap: 1.5, height: 1.62 },
     canvas: { angle: -0.55, height: 3.4, width: 0.3 },
     /** the rubber pen: centre angle, half width (m), wall height */
-    pen: { angle: 2.55, half: 2.6, wall: 0.7 },
+    pen: { angle: 2.55, half: 3.1, wall: 0.7 },
     /** the spring hammock and the elastic bridge side by side: centre angle, span of each (m), height */
     springs: { angle: -2.55, half: 2.1, net: 1.85, strip: 1.85 },
   },

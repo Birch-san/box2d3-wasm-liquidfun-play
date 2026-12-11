@@ -315,7 +315,7 @@ export class Atelier {
     this.stretch = st > 1 ? 1 : st;
     // a twang when a stretch is let go (the stretch falls well below its peak)
     if (this.stretch > this.stretchPeak) this.stretchPeak = this.stretch;
-    else if (this.stretchPeak > 0.3 && this.stretch < this.stretchPeak * 0.5) {
+    else if (this.stretchPeak > 0.45 && this.stretch < this.stretchPeak * 0.4) {
       const a = sfx.a;
       a[0] = this.info.planet.cx + Math.cos(this.info.springAngle) * (this.info.planet.radius + 2);
       a[1] = this.info.planet.cy + Math.sin(this.info.springAngle) * (this.info.planet.radius + 2);

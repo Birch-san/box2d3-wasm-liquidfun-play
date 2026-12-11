@@ -165,7 +165,7 @@ export class Lab {
     this.pourTimer -= dt;
     if (this.pouring > 0) {
       this.pouring -= dt;
-      info.crucible.rate = this.molten + this.nuggets < info.goldTarget ? 30 : 0;
+      info.crucible.rate = this.molten + this.nuggets < info.goldTarget ? 55 : 0;
     } else {
       info.crucible.rate = 0;
       if (this.pourTimer <= 0) {
@@ -357,7 +357,7 @@ export class Lab {
         const x = f32[pos + 2 * i], y = f32[pos + 2 * i + 1];
         for (let k = 0; k < this.flameN; k++) {
           const ex = x - this.flameXY[2 * k], ey = y - this.flameXY[2 * k + 1];
-          if (ex * ex + ey * ey < 0.6 * 0.6) {
+          if (ex * ex + ey * ey < 0.85 * 0.85) {
             this.light(i, co);
             ignite++;
             break;
@@ -428,7 +428,8 @@ export class Lab {
       s[2] = ignite / 18;
       sfx.push(Sfx.Ignite);
     }
-    if (pops > 0) {
+    // (one bloop now and then, not one per bubble)
+    if (pops > 0 && this.rand() < 0.12) {
       const s = sfx.a;
       s[0] = popX;
       s[1] = popY;
@@ -482,14 +483,14 @@ export class Lab {
     for (let i = 0; i < n; i += 2) {
       if (u8[sys.colors + (i << 2) + 3] !== MAT_MERCURY) continue;
       const vx = f32[sys.velocities + 2 * i], vy = f32[sys.velocities + 2 * i + 1];
-      if (vx * vx + vy * vy > 1.6 * 1.6) {
+      if (vx * vx + vy * vy > 2.4 * 2.4) {
         fast++;
         sx += f32[sys.positions + 2 * i];
         sy += f32[sys.positions + 2 * i + 1];
       }
     }
     this.stirred = fast;
-    if (fast >= 6 && this.rand() < 0.25) {
+    if (fast >= 12 && this.rand() < 0.12) {
       const a = sfx.a;
       a[0] = sx / fast;
       a[1] = sy / fast;
@@ -523,10 +524,10 @@ export class Lab {
         if (mat !== MAT_STEAM && mat !== MAT_METHANE && mat !== MAT_FLAME) continue;
         const x = f32[sys.positions + 2 * i], y = f32[sys.positions + 2 * i + 1];
         if (mat === MAT_STEAM) {
-          const q = b.args(SpriteMode.Mist, 235, 240, 250, 255);
+          const q = b.args(SpriteMode.Mist, 240, 244, 252, 150);
           q[0] = x;
           q[1] = y;
-          q[2] = q[3] = 0.55 + 0.1 * Math.sin(time * 3 + i);
+          q[2] = q[3] = 0.6 + 0.1 * Math.sin(time * 3 + i);
           q[4] = 0;
           b.centred();
         } else if (mat === MAT_METHANE) {

@@ -224,7 +224,7 @@ export class Game {
       }),
       // mercury: very strong surface tension (it beads), heavy; with water and oil in the density column
       mercury: sys('mercury', L.x, L.y, 16, (B.columnMercury + B.columnWater + B.columnOil + B.dish) * scale * 1.2 + bursts, {
-        destroyByAge: true, surfaceTension: 0.9, viscousStrength: 0.5, density: 3,
+        destroyByAge: true, surfaceTension: 0.6, viscousStrength: 0.5, density: 3,
       }),
       // thick paint (sticky, mixing), rubber toys (elastic), the spring net
       atelier: sys('atelier', A.x, A.y, 15, (B.paintVat * 3 + 640) * scale + 500 + bursts, {

@@ -185,12 +185,12 @@ export function buildLab(ctx: MaterialsContext): LabInfo {
   const domeW = fG.at(domeC.x, domeC.y);
   const domeA0 = Math.atan2(fG.ty, fG.tx) + a0, domeA1 = Math.atan2(fG.ty, fG.tx) + a1;
   // the cold tap on the basin's far rim
-  const tapAt = fG.at(G.half + 0.25, 0.55);
-  staticMesh.line(...fG.at(G.half + 0.55, -0.05), ...fG.at(G.half + 0.55, 0.75), 0.09, hex(0x8d97b0));
-  staticMesh.line(...fG.at(G.half + 0.55, 0.7), ...fG.at(G.half + 0.2, 0.7), 0.08, hex(0x8d97b0));
-  staticMesh.circle(...fG.at(G.half + 0.55, 0.82), 0.1, hex(0x5ab0ff), 10, hex(0x2a6ad8));
+  const tapAt = fG.at(G.half - 0.3, 0.6);
+  staticMesh.line(...fG.at(G.half + 0.45, -0.05), ...fG.at(G.half + 0.45, 0.8), 0.09, hex(0x8d97b0));
+  staticMesh.line(...fG.at(G.half + 0.45, 0.75), ...fG.at(G.half - 0.3, 0.75), 0.08, hex(0x8d97b0));
+  staticMesh.circle(...fG.at(G.half + 0.45, 0.88), 0.1, hex(0x5ab0ff), 10, hex(0x2a6ad8));
   const tap = lab.addEmitter({
-    x: tapAt[0], y: tapAt[1], dx: -fG.ux * 0.8 - fG.tx * 0.3, dy: -fG.uy * 0.8 - fG.ty * 0.3, speed: 1.2, rate: 0, width: 0.08,
+    x: tapAt[0], y: tapAt[1], dx: -fG.ux, dy: -fG.uy, speed: 1.0, rate: 0, width: 0.08,
     lifetime: 0, r: 60, g: 150, b: 255, material: MAT_WATER, flags: flags.b2_waterParticle, enabled: true,
   });
 

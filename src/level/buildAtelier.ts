@@ -181,11 +181,11 @@ export function buildAtelier(ctx: MaterialsContext): AtelierInfo {
   const toys: { pts: Float32Array; color: [number, number, number] }[] = [];
   const toyDefs: [number, number, number, number, number][] = [
     // x, y, size, shape (0 ball, 1 block), colour
-    [-1.6, 0.9, 0.42, 0, 0xff4d6d],
-    [-0.5, 1.0, 0.36, 0, 0x2ec4b6],
-    [0.6, 1.0, 0.32, 0, 0xffd23f],
-    [1.6, 0.8, 0.38, 1, 0x9b5de5],
-    [0.0, 2.2, 0.3, 1, 0x80ed99],
+    [-2.1, 0.9, 0.42, 0, 0xff4d6d],
+    [-0.8, 1.0, 0.36, 0, 0x2ec4b6],
+    [0.5, 1.2, 0.32, 0, 0xffd23f],
+    [1.9, 0.8, 0.4, 1, 0x9b5de5],
+    [-0.2, 2.6, 0.3, 1, 0x80ed99],
   ];
   for (const [x, y, size, shape, col] of toyDefs) {
     const [wx, wy] = fP.at(x, y);

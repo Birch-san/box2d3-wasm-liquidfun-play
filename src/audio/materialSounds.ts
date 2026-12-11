@@ -134,7 +134,7 @@ export class MaterialSounds {
       }
       case Sfx.BogBubble: {
         // a bloop: a round pulse gliding up as the bubble breaks
-        if (!d.ok(Sfx.BogBubble, 0.09)) return;
+        if (!d.ok(Sfx.BogBubble, 0.22)) return;
         const e = d.begin(INST_PWM, 0.035 + 0.02 * k);
         e[P_FREQ] = m.penta(-2 + d.irand(5));
         e[P_GLIDE] = 1.9;
@@ -186,7 +186,7 @@ export class MaterialSounds {
       }
       case Sfx.Mercury: {
         // metallic plinks: bright, stiff Karplus-Strong notes high up, a pair a step apart
-        if (!d.ok(Sfx.Mercury, 0.12)) return;
+        if (!d.ok(Sfx.Mercury, 0.3)) return;
         for (let i = 0; i < 2; i++) {
           const e = d.begin(INST_KS, 0.03 + 0.04 * k);
           e[K_FREQ] = m.arp(7 + d.irand(4)) * (i === 0 ? 1 : 1.5);
@@ -257,7 +257,7 @@ export class MaterialSounds {
       }
       case Sfx.Twang: {
         // the spring net: a low string twang (higher the harder it is stretched)
-        if (!d.ok(Sfx.Twang, 0.18)) return;
+        if (!d.ok(Sfx.Twang, 0.4)) return;
         const e = d.begin(INST_KS, 0.05 + 0.07 * k);
         e[K_FREQ] = m.degree(-7 + (k > 0.5 ? 4 : 0));
         e[K_VELOCITY] = 0.4 + 0.4 * k;
