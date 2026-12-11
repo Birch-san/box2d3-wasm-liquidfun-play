@@ -230,8 +230,8 @@ export class Game {
     scale: number, bursts: number): Record<'lab' | 'mercury' | 'atelier' | 'peak', Particles> {
     const B = MATERIALS.budget, L = MATERIALS.lab, A = MATERIALS.atelier, K = MATERIALS.peak;
     return {
-      // gold (thick, cohesive), the quench basin's water and its steam, the bog and its methane
-      lab: sys('lab', L.x, L.y, 16, (B.gold + B.quench + B.bog + B.methane * 1.5 + 260) * scale + bursts, {
+      // gold (thick, cohesive), the tub's nuggets and the tap's water and its steam, the bog and its methane
+      lab: sys('lab', L.x, L.y, 16, (B.gold + B.quench * 2 + B.bog + B.methane * 1.5 + 260) * scale + bursts, {
         destroyByAge: true, viscousStrength: 0.9, surfaceTension: 0.3,
       }),
       // mercury: very strong surface tension (it beads), heavy; with water and oil in the density column

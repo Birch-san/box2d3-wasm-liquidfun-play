@@ -14,7 +14,8 @@
 export const MATERIALS = {
   budget: {
     /** the lab: liquid gold in the crucible's pour, the quench basin's water, steam, the bog */
-    gold: 170,
+    /** room for gold poured from the crucible over the tub's nuggets (the tub's fill is quench) */
+    gold: 260,
     quench: 520,
     bog: 420,
     methane: 150,

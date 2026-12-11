@@ -246,8 +246,16 @@ export class Hud {
   /** the materials showcase's context buttons: refills, and the atelier's paint colour */
   private materialButtons(bar: HTMLElement): [HTMLElement, PlanetName][] {
     const game = this.game;
-    const lab = el('button', 'ctx', bar, 'Refill lab');
-    lab.title = 'Refill the crucible, the basin, the bog and the mercury';
+    const tip = el('button', 'ctx', bar, 'Tip crucible');
+    tip.title = 'Pour a ladleful of molten gold into the tub (or E at the crucible)';
+    tip.addEventListener('click', () => game.lab.tipCrucible());
+    const tapLabel = () => (game.lab.tapOn ? 'Tap: on' : 'Tap: off');
+    const tap = el('button', 'ctx', bar, tapLabel());
+    tap.title = 'Turn the cold tap over the tub on or off (or E at the tap)';
+    tap.addEventListener('click', () => game.lab.setTap(!game.lab.tapOn));
+    game.lab.onTap = () => { tap.textContent = tapLabel(); };
+    const lab = el('button', 'ctx', bar, 'Reset lab');
+    lab.title = 'Put the lab back as it was: a tub of nuggets, the tap off, the bog and the mercury refilled';
     lab.addEventListener('click', () => game.lab.reset());
     const paint = el('button', 'ctx', bar, game.atelier.paintLabel());
     paint.title = 'The colour the water spell sprays here (or E at a vat)';
@@ -260,7 +268,7 @@ export class Hud {
     toys.addEventListener('click', () => game.atelier.reset());
     const snow = el('button', 'ctx', bar, 'Reset snow & scree');
     snow.addEventListener('click', () => game.peak.reset());
-    return [[lab, 'lab'], [paint, 'atelier'], [toys, 'atelier'], [snow, 'peak']];
+    return [[tip, 'lab'], [tap, 'lab'], [lab, 'lab'], [paint, 'atelier'], [toys, 'atelier'], [snow, 'peak']];
   }
 
   /** bar buttons shown only while their planet is the nearest */

@@ -117,9 +117,12 @@ soundtrack synthesised in an AudioWorklet.
   a wake of ripples and beaches softly. *Re-moor boat* in the top bar puts it back.
 - **The materials showcase**: three planets in the far west (springboard from the seasons planet's west
   side), ten more materials, each its own particle recipe (see *Materials showcase* below):
-  - **The alchemist's lab** ⚗️: a crucible on a burner pours **liquid gold** into a quench basin, where it
-    freezes into gold nuggets (hot gold poured onto the heap melts it back into a molten pool) and the
-    water flashes into **steam** that rises into a frosted glass dome,
+  - **The alchemist's lab** ⚗️: a tub full of gold nuggets under a frosted glass dome, a crucible of
+    **liquid gold** upright on a burner beside it, and a cold tap. Tip the crucible (E, or *Tip crucible*)
+    and it pours a ladleful into the tub and rights itself: hot gold melts the nuggets it lands on into a
+    molten pool that sets as it cools. Turn the tap on (E at it, or *Tap*) and the tub fills with water;
+    gold poured then freezes into nuggets where it meets the water, which flashes into **steam** that
+    rises into the dome,
     condenses and drips back (a water cycle); a bog bubbles **methane** that a torch (lit with the wand)
     or the burner sets alight, the fire running through the cloud; a dish of **mercury** that beads,
     merges and splits, with steel bolts floating on it, and a density column of mercury, water and
@@ -173,7 +176,7 @@ particles; the sea around the beach planet is analytic buoyancy. The HUD says so
 | hold left mouse | magic: attract water, sand, jellies and light objects to the cursor |
 | right mouse / shift + left | repel |
 | `F` | conjure a splash of water at the cursor (finite lifetime); hold it for a stream |
-| `E` | use what is in reach (a prompt shows it): dam lever, untie the boat at its mooring post, tip the lab's crucible, light or put out its torch, pick an atelier vat's paint colour, re-tie the broken rope bridge at either post · `R` refill the dam |
+| `E` | use what is in reach (a prompt shows it): dam lever, untie the boat at its mooring post, tip the lab's crucible, turn its tap on or off, light or put out its torch, pick an atelier vat's paint colour, re-tie the broken rope bridge at either post · `R` refill the dam |
 | cast at the lab's torch | lights it (the water spell puts it out) |
 | water spell on the atelier | sprays the picked paint colour instead of water (a smaller spray) |
 | hold pull on the snow | gathers it; once enough is packed under the cursor it becomes a snowball (pull carries it, push throws it) |
@@ -223,7 +226,7 @@ line (`touch→frame`), so a tester on a phone can report it.
 The top bar has a speaker button (sound on / off), the **threads** button, **🧭 Quick travel** (a
 dialog of big buttons, one per planet, with an emoji each; the nearest planet is outlined), the
 context buttons (*Open/close dam* and *Refill dam* only while the dam planet is the nearest planet,
-*Re-moor boat* only while the beach planet is, *Re-tie bridge* while the tunnel or the well planet is; *Refill lab* on the lab, *🎨 Paint: red/yellow/blue* (the
+*Re-moor boat* only while the beach planet is, *Re-tie bridge* while the tunnel or the well planet is; *Tip crucible*, *Tap: on/off* and *Reset lab* on the lab, *🎨 Paint: red/yellow/blue* (the
 colour the water spell sprays) and *Reset toys & paint* on the atelier, *Reset snow & scree* on the frost
 peak), *Reset all*, *Stats* and settings (frame-rate cap, physics rate, particle quality, worker
 threads, build flavour, camera turn speed, character skin, resolution (adaptive or fixed), the GPU
@@ -372,7 +375,7 @@ drawn), and a little behaviour code (`src/lab.ts`, `src/atelier.ts`, `src/peak.t
 | **snow** | powder | `peak` | settled 0.6×, flakes 0.3× gravity with drag; held at rest below 0.45 m/s | falls from clouds (lifetimes), flakes join the snow when they land; her boots press it down and aside every step (footprints), it slows her (`Witch.snow`) and covers her boots (she sinks in); the mountain wind drifts it. Settled snow is opaque matter in the fluid pass, shaded matte white with blue shade and twinkling glints; flakes are crisp puffs |
 | snowballs | elastic, solid group | `peak` | (jelly code: the wand's pull is capped as for jellies) | the pull gathers snow under the cursor; 42+ grains for ~0.5 s become a snowball (the grains are destroyed, an elastic solid group created in their place), carried by the pull, thrown by the push; a hard stop bursts it back into flakes |
 | **mercury** | tensile | `mercury` (its own system): surface tension 0.6, density 3 | 2× gravity | beads, splits into mirror blobs when pulled and released, merges again; sinks through water; the steel bolts float on it (lighter than the system's density). Drawn in the jelly target and shaded as a mirror: the scene behind as its reflection, a sky-and-floor gradient from the surface normal, hard highlights |
-| **liquid gold** | viscous, tensile | `lab`: viscosity 0.9, surface tension 0.3 | 1.7× gravity, a little drag | poured from the crucible every 10–14 s (while less than its budget is in play; E pours now); where it touches water (the step's particle contacts, the lava → obsidian pattern) it freezes into a **nugget** (powder, lifetime) and the water flashes into steam; elsewhere it cools in the air (its heat kept in the colour's blue byte) and freezes too. Drawn in the lava range: emissive, its colour turns the composite's lava into flowing molten gold; nuggets are crisp metallic grains with glints. Molten gold bounces her out like lava |
+| **liquid gold** | viscous, tensile | `lab`: viscosity 0.9, surface tension 0.3 | 1.7× gravity, a little drag | poured from the crucible when she tips it (E or the HUD button: the pot is a shapeless kinematic body that swings over, pours ~90 particles and rights itself); where it touches water (the step's particle contacts, the lava → obsidian pattern) it freezes into a **nugget** (powder) and the water flashes into steam; elsewhere it cools in the air (its heat kept in the colour's blue byte) and freezes too; hot gold touching a nugget melts it (the heat shared). The tub starts full of nuggets and keeps them; gold outside it, or heaped above it past the tub's fill (the highest grains, from a height histogram), gets a lifetime, and while there is less than the fill, nuggets drop back in from a spout under the dome. Drawn in the lava range: emissive, its colour turns the composite's lava into flowing molten gold; nuggets are crisp metallic grains with glints. Molten gold bounces her out like lava |
 | **oil** | viscous | `mercury` (the density column) | 0.55× gravity, drag | floats on the water as a layer (the pressure that holds water up lifts the lighter oil through it); opaque matter, shaded nearly black and glossy with a thin-film rainbow sheen from its thickness, slope and a slow noise |
 | **methane** | none (water) | `lab` | -0.1× gravity, drag, a lifetime | bubbles from the bog's floor (bubble sprites under the water), rises through it, bloops at the surface, then drifts in a slow divergence-free swirl (velocities written in place), mostly invisible: a faint breathing shimmer. Within reach of a flame (the burner, the lit torch, molten gold) it becomes flame (a 1 s lifetime, rising fast) and the fire spreads to methane near the flames: a whoosh. (The library's `b2_repulsiveParticle` only pushes apart particles of *different groups*, so it does nothing for loose gas particles: the spreading is the swirl.) |
 | **paint** | viscous, colour mixing, adhesive | `atelier`: viscosity 0.5, adhesion 25, colour mixing 0.12 | — | three vats on stands (she walks under them), spouts top them up; the water spell sprays the picked colour here (`Particles.burstStyle`, at 0.4× the size), it sticks to the canvas, the pen and her boots and creeps off; colours mix where they meet. Paint out of the vats gets a lifetime (found from the expiration-time buffer, so it is only set once). Opaque matter, shaded as wet glossy paint |

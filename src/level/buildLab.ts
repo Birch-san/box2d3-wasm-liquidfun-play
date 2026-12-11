@@ -1,7 +1,8 @@
 // Load-time construction of the alchemist's lab planet (behaviour in src/lab.ts):
-// - the gold works: a crucible on a burner pours liquid gold into a quench basin of water; the gold
+// - the gold works: a crucible on a burner tips (on demand) liquid gold into a quench tub; the gold
 //   freezes into nuggets and the water boils into steam, which rises into a cold glass dome over the
-//   basin, condenses and drips back (a water cycle); a cold tap keeps the basin topped up;
+//   basin, condenses and drips back (a water cycle); a cold tap (turned on and off) fills the tub, which
+//   starts full of gold nuggets; stray gold respawns from a spout inside the dome;
 // - the bog: murky water that bubbles methane, and a torch on a post leaning over it;
 // - the mercury dish (steel bolts float on it) and the density column (mercury, water and oil in a glass
 //   tank), both in the mercury system (strong surface tension).
@@ -10,7 +11,7 @@ import { MATERIALS } from './labLevel';
 import { BodyKind, CAT_TERRAIN, type BodyRec } from '../physics/physics';
 import type { Emitter, Particles } from '../physics/particles';
 import { MeshBuilder, hex, mix, shade } from '../render/mesh';
-import { MAT_GOLD, MAT_MERCURY, MAT_OIL, MAT_WATER, Surface } from '../physics/materials';
+import { MAT_GOLD, MAT_MERCURY, MAT_NUGGET, MAT_OIL, MAT_WATER, Surface } from '../physics/materials';
 import { wrapAngle, TAU } from '../math';
 import type { PlanetInfo } from './build';
 import { radialFill, surfaceTable } from './buildWorlds';
@@ -22,6 +23,18 @@ export interface LabInfo {
   table: Float32Array;
   /** the gold works: the crucible's spout (emitter), the burner's flame, the basin's water line */
   crucible: Emitter;
+  /** the crucible's pot (kinematic, no shapes: it only tips), its pivot on the stand and upright angle */
+  pot: BodyRec;
+  potX: number;
+  potY: number;
+  potAngle: number;
+  /** +1 if the pot's local x points towards the tub, -1 if away (the tip turns towards the tub either way) */
+  potSide: number;
+  /** the spout's lip and pour direction in the pot's frame (x towards the tub, y up) */
+  lipX: number;
+  lipY: number;
+  /** stray gold comes back from here (inside the dome, above the tub) */
+  respawn: Emitter;
   burnerX: number;
   burnerY: number;
   /** the basin: centre angle, half angle, radius of the still water line */
@@ -29,9 +42,11 @@ export interface LabInfo {
   basinHalf: number;
   waterLevel: number;
   waterTarget: number;
-  /** gold kept in play (molten + nuggets): the crucible pours while there is less */
+  /** gold kept in play (molten + nuggets: the tub's starting fill): stray gold respawns while there is less */
   goldTarget: number;
   tap: Emitter;
+  tapX: number;
+  tapY: number;
   /** the cold dome: centre and radius (world), the angular range of its glass (world angles) */
   domeX: number;
   domeY: number;
@@ -141,20 +156,26 @@ export function buildLab(ctx: MaterialsContext): LabInfo {
   staticMesh.polygon([fG.at(cx - 0.3, 1.35), fG.at(cx + 0.3, 1.35), fG.at(cx + 0.18, 1.6), fG.at(cx - 0.18, 1.6)], brassDark, 1);
   staticMesh.polygon([fG.at(cx - 0.55, 2.05), fG.at(cx + 0.55, 2.05), fG.at(cx + 0.55, 2.13), fG.at(cx - 0.55, 2.13)], hex(0x3a3340), 0);
   const burner = fG.at(cx, 1.78);
-  // the crucible: a graphite pot tipped towards the basin, molten gold glowing at its mouth
+  // the crucible: a graphite pot upright on the stand, molten gold glowing at its mouth; it is a
+  // kinematic body without shapes, pivoting on the stand's top (lab.ts tips it towards the tub)
+  // (the body's local y is the planet's up there; local x is the tangent one way or the other: potSide is
+  // +1 where it points towards the tub, -1 where the frame is mirrored, and the mesh follows it)
+  const pivot = fG.at(cx + 0.05, 2.15);
+  const potAngle = Math.atan2(fG.uy, fG.ux) - Math.PI / 2;
+  const potSide = Math.cos(potAngle) * fG.tx + Math.sin(potAngle) * fG.ty > 0 ? 1 : -1;
+  const pot = physics.addBody({ kind: BodyKind.Kinematic, x: pivot[0], y: pivot[1], angle: potAngle, name: 'crucible', sleep: false });
   {
-    const tilt = -0.38, pcx = cx + 0.05, pcy = 2.62;
-    const c = Math.cos(tilt), s = Math.sin(tilt);
-    const loc = (x: number, y: number): Pt => fG.at(pcx + c * x - s * y, pcy + s * x + c * y);
-    const body: Pt[] = [loc(-0.42, 0.42), loc(-0.36, -0.38), loc(-0.2, -0.5), loc(0.2, -0.5), loc(0.36, -0.38), loc(0.46, 0.42), loc(0.62, 0.52), loc(0.5, 0.56)];
-    staticMesh.polygon(body, hex(0x3b3a44), 1);
-    staticMesh.polygon([loc(-0.36, 0.3), loc(0.42, 0.3), loc(0.44, 0.42), loc(-0.42, 0.42)], hex(0xffc040), 2);
-    staticMesh.line(...loc(-0.45, 0.44), ...loc(0.5, 0.48), 0.06, hex(0x55545e));
+    const m = new MeshBuilder(), oy = 0.47, k = potSide;
+    const p = (pts: number[][]): Pt[] => pts.map(([x, y]) => [x * k, y + oy] as Pt);
+    m.polygon(p([[-0.42, 0.42], [-0.36, -0.38], [-0.2, -0.5], [0.2, -0.5], [0.36, -0.38], [0.46, 0.42], [0.62, 0.52], [0.5, 0.56]]), hex(0x3b3a44), 1);
+    m.polygon(p([[-0.36, 0.3], [0.42, 0.3], [0.44, 0.42], [-0.42, 0.42]]), hex(0xffc040), 2);
+    m.line(-0.45 * k, 0.44 + oy, 0.5 * k, 0.48 + oy, 0.06, hex(0x55545e));
+    pot.mesh = m;
   }
-  const lip = fG.at(-1.98, 3.02);
-  const goldDir = [fG.tx * 0.95 - fG.ux * 0.3, fG.ty * 0.95 - fG.uy * 0.3];
+  const lipX = 0.62 * potSide, lipY = 0.99;
   const crucible = lab.addEmitter({
-    x: lip[0], y: lip[1], dx: goldDir[0], dy: goldDir[1], speed: 2.2, rate: 0, width: 0.12, lifetime: 0,
+    // (about three particles across at ~20 rows a second: denser, they overlap and burst apart)
+    x: pivot[0], y: pivot[1], dx: fG.tx, dy: fG.ty, speed: 2.4, rate: 0, width: 0.36, lifetime: 0,
     r: goldColor[0], g: goldColor[1], b: 90, material: MAT_GOLD, flags: flags.b2_viscousParticle | flags.b2_tensileParticle, enabled: true,
   });
   // the cold dome over the basin: a glass bell open at the bottom and on the crucible's side (the pour
@@ -192,6 +213,13 @@ export function buildLab(ctx: MaterialsContext): LabInfo {
   const tap = lab.addEmitter({
     x: tapAt[0], y: tapAt[1], dx: -fG.ux, dy: -fG.uy, speed: 1.0, rate: 0, width: 0.08,
     lifetime: 0, r: 60, g: 150, b: 255, material: MAT_WATER, flags: flags.b2_waterParticle, enabled: true,
+  });
+  const tapHandle = fG.at(G.half + 0.45, 0.88);
+  // stray gold comes back as nuggets dropping from under the dome's cap
+  const spawnAt = fG.at(domeC.x - 0.2, 1.1);
+  const respawn = lab.addEmitter({
+    x: spawnAt[0], y: spawnAt[1], dx: -fG.ux, dy: -fG.uy, speed: 0.5, rate: 0, width: 0.5,
+    lifetime: 0, r: NUGGET_COLOR[0], g: NUGGET_COLOR[1], b: NUGGET_COLOR[2], material: MAT_NUGGET, flags: flags.b2_powderParticle, enabled: true,
   });
 
   // ---------------------------------------------------------------- the bog and the torch
@@ -300,9 +328,10 @@ export function buildLab(ctx: MaterialsContext): LabInfo {
   }
 
   return {
-    planet, table: surfaceTable(surface), crucible, burnerX: burner[0], burnerY: burner[1],
-    basinAngle: G.angle, basinHalf: halfG, waterLevel, waterTarget: quench.length / 2, goldTarget: ctx.budget(MATERIALS.budget.gold),
-    tap, domeX: domeW[0], domeY: domeW[1], domeR, domeA0, domeA1,
+    planet, table: surfaceTable(surface), crucible, pot, potX: pivot[0], potY: pivot[1], potAngle, potSide, lipX, lipY, respawn,
+    burnerX: burner[0], burnerY: burner[1],
+    basinAngle: G.angle, basinHalf: halfG, waterLevel, waterTarget: quench.length / 2, goldTarget: quench.length / 2,
+    tap, tapX: tapHandle[0], tapY: tapHandle[1], domeX: domeW[0], domeY: domeW[1], domeR, domeA0, domeA1,
     bogAngle: B.angle, bogHalf: halfB, bogLevel, bogBottom: rbB - B.depth, torchX: torch[0], torchY: torch[1],
     dishAngle: D.angle, dishHalf: halfD, columnAngle: C.angle, columnHalf: (hx + 0.1) / rbC, bolts,
     fills: { quench, bog, mercury, water, oil, dish }, goldColor,
@@ -312,7 +341,8 @@ export function buildLab(ctx: MaterialsContext): LabInfo {
 /** the initial groups of the lab and mercury systems (at load, and again on a reset) */
 export function fillLab(lab: Particles, hg: Particles, info: LabInfo): void {
   const f = info.fills, fl = lab.flags;
-  lab.createGroup(f.quench, { flags: fl.b2_waterParticle, color: [60, 150, 255], material: MAT_WATER, canBeEmpty: true });
+  // the tub starts full of gold nuggets (dry: the tap fills it with water)
+  lab.createGroup(f.quench, { flags: fl.b2_powderParticle, color: NUGGET_COLOR, material: MAT_NUGGET, canBeEmpty: true, jitter: 8 });
   // (murky but not viscous: the methane bubbles must rise through it)
   lab.createGroup(f.bog, { flags: fl.b2_waterParticle, color: [92, 120, 52], material: MAT_WATER, canBeEmpty: true });
   // mercury: very cohesive (tensile, the system's strong surface tension), heavy in the field pass
@@ -323,5 +353,7 @@ export function fillLab(lab: Particles, hg: Particles, info: LabInfo): void {
   hg.createGroup(f.oil, { flags: fl.b2_viscousParticle, color: OIL_COLOR, material: MAT_OIL, canBeEmpty: true, jitter: 6 });
 }
 
+/** solid gold grains (lab.ts freezes molten gold to shades around it; its blue byte stays 30..60) */
+export const NUGGET_COLOR: [number, number, number] = [234, 186, 46];
 export const MERCURY_COLOR: [number, number, number] = [200, 204, 212];
 export const OIL_COLOR: [number, number, number] = [52, 36, 20];

@@ -2,18 +2,19 @@
 // mercury system, with a much stronger surface tension).
 //
 // - Liquid gold: b2_viscousParticle | b2_tensileParticle (thick, cohesive) and heavy in the field pass
-//   (1.7x gravity). The crucible pours for a few seconds every ten or so while there is less gold in play
-//   than its budget (E at the crucible pours at once). Where gold touches water (the step's particle
-//   contacts, the lava -> obsidian pattern of volcano.ts) it freezes into a nugget (b2_powderParticle,
-//   drawn as crisp gold grains, with a lifetime) and the water turns into steam. Gold that lands
-//   anywhere else cools in the air: its heat is kept in its colour's blue byte (no extra buffer), which
+//   (1.7x gravity). The crucible stands upright on its burner; E (or the HUD button) tips it towards the
+//   tub, it pours a ladleful and rights itself. The tub starts full of gold nuggets (b2_powderParticle,
+//   drawn as crisp gold grains). Where molten gold touches water (the step's particle contacts, the
+//   lava -> obsidian pattern of volcano.ts) it freezes into a nugget and the water turns into steam.
+//   Gold elsewhere cools in the air: its heat is kept in its colour's blue byte (no extra buffer), which
 //   a slice of the gold loses every step; cold gold becomes nuggets too. Hot gold that touches a nugget
 //   melts it back into liquid (the heat shared between them), so a pour onto the heap pools on it and
-//   runs before it sets. The crucible always pours when tipped: past the gold budget, the heap's oldest
-//   grains are taken away to make room (they would expire anyway).
+//   runs before it sets. Nuggets in the tub stay; gold outside it (spilt, scattered, carried off) gets
+//   a lifetime, and while there is less gold than the tub's starting fill, nuggets drop back in from a
+//   spout under the dome.
 // - Steam: water flagged as steam (b2_waterParticle, 0.55x gravity upwards, air drag, a lifetime) rises
 //   into the cold glass dome over the basin; where it reaches the glass it condenses back into a water
-//   drop that falls into the basin: a water cycle. A cold tap keeps the basin's level.
+//   drop that falls into the basin: a water cycle. The cold tap is off until she turns it on (E at it).
 // - Methane: bubbles from the bog's floor (a gas: a little upward gravity, drag, a lifetime), rises
 //   through the bog water, breaks the surface with a bloop and drifts in a faint haze. Near a flame (the
 //   crucible's burner, the torch once lit, molten gold) it ignites: it becomes flame for a moment
@@ -54,12 +55,19 @@ export class Lab {
   // its representation, which deoptimises the code using it)
   private torchTime = 0.5;
   private wandOnTorch = 0.5;
-  private pourTimer = 3.25;
-  private pouring = 0.5;
+  /** seconds since the crucible was tipped (-1: upright, at rest) */
+  private tip = -1.5;
+  /** the cold tap runs (E at it, or the HUD button) */
+  tapOn = false;
+  /** the tap was turned (for the HUD button's label) */
+  onTap: (() => void) | null = null;
   private bubbleTimer = 1.25;
   private bounceCooldown = 0.5;
   private seed = 31337;
   private scan = 0;
+  /** nuggets in the tub by height (the last step's), and grains marked to expire */
+  private readonly hist = new Int32Array(32);
+  private marked = 0;
   private readonly flameXY = new Float32Array(MAX_FLAMES * 2);
   private flameN = 0;
   private near = 0;
@@ -73,12 +81,11 @@ export class Lab {
     fillLab(lab, hg, info);
     this.torchTime = 0;
     this.wandOnTorch = 0;
-    this.pouring = 0;
+    this.tip = -1;
     this.bounceCooldown = 0;
     this.boltSpeed = new Float32Array(info.bolts.length);
     lab.onStep = () => this.labStep();
     hg.onStep = () => this.mercuryStep();
-    lab.onResume = () => { this.pourTimer = 1; };
   }
 
   private rand(): number {
@@ -95,7 +102,10 @@ export class Lab {
     }
     fillLab(this.lab, this.hg, this.info);
     this.torchLit = false;
-    this.pourTimer = 1.5;
+    this.tip = -1;
+    this.setTilt(0);
+    this.info.crucible.rate = 0;
+    this.setTap(false);
     const a = sfx.a;
     a[0] = this.info.planet.cx;
     a[1] = this.info.planet.cy;
@@ -103,7 +113,7 @@ export class Lab {
     sfx.push(Sfx.Refill);
   }
 
-  /** which apparatus she stands by: 1 the crucible, 2 the torch, 0 none */
+  /** which apparatus she stands by: 1 the crucible, 2 the torch, 3 the tap, 0 none */
   private nearWhat(): number {
     const w = this.witch, info = this.info;
     let dx = w.x - info.burnerX, dy = w.y - info.burnerY;
@@ -111,26 +121,63 @@ export class Lab {
     dx = w.x - info.torchX;
     dy = w.y - info.torchY;
     if (dx * dx + dy * dy < 2.6 * 2.6) return 2;
+    dx = w.x - info.tapX;
+    dy = w.y - info.tapY;
+    if (dx * dx + dy * dy < 1.8 * 1.8) return 3;
     return 0;
   }
 
-  /** E / ✋: tip the crucible, or light / put out the torch; true if used */
+  /** E / ✋: tip the crucible, light / put out the torch, or turn the tap; true if used */
   use(): boolean {
     if (this.lab.paused) return false;
-    if (this.near === 1) {
-      this.pourTimer = 0;
-      this.pouring = 0;
-      return true;
-    }
+    if (this.near === 1) return this.tipCrucible();
     if (this.near === 2) {
       this.setTorch(!this.torchLit);
+      return true;
+    }
+    if (this.near === 3) {
+      this.setTap(!this.tapOn);
       return true;
     }
     return false;
   }
 
   prompt(): string {
-    return this.near === 1 ? 'E / ✋ tip the crucible' : this.near === 2 ? (this.torchLit ? 'E / ✋ put the torch out' : 'E / ✋ light the torch (or cast at it)') : '';
+    if (this.near === 1) return this.tip < 0 ? 'E / ✋ tip the crucible' : '';
+    if (this.near === 2) return this.torchLit ? 'E / ✋ put the torch out' : 'E / ✋ light the torch (or cast at it)';
+    if (this.near === 3) return this.tapOn ? 'E / ✋ turn the tap off' : 'E / ✋ turn the tap on';
+    return '';
+  }
+
+  /** tip the crucible (it pours a ladleful and rights itself); false while it is already tipping */
+  tipCrucible(): boolean {
+    if (this.tip >= 0) return false;
+    this.tip = 0;
+    return true;
+  }
+
+  setTap(on: boolean): void {
+    if (on === this.tapOn) return;
+    this.tapOn = on;
+    if (this.onTap) this.onTap();
+  }
+
+  /** the pot's angle off upright (negative: towards the tub), and the spout's emitter following it */
+  private setTilt(a: number): void {
+    const info = this.info, physics = this.physics, r = physics.r;
+    const ang = info.potAngle + a * info.potSide, c = Math.cos(ang), s = Math.sin(ang);
+    r[0] = info.potX;
+    r[1] = info.potY;
+    r[2] = c;
+    r[3] = s;
+    physics.setTransform(info.pot);
+    const e = info.crucible;
+    e.x = info.potX + c * info.lipX - s * info.lipY;
+    e.y = info.potY + s * info.lipX + c * info.lipY;
+    // out of the spout, past the pot's rim (tipped: down and out over the tub)
+    const k = info.potSide, dx = c * k - s * 0.35, dy = s * k + c * 0.35, l = Math.sqrt(dx * dx + dy * dy);
+    e.dx = dx / l;
+    e.dy = dy / l;
   }
 
   private setTorch(on: boolean): void {
@@ -166,22 +213,30 @@ export class Lab {
     this.near = lab.paused ? 0 : this.nearWhat();
     if (lab.paused) return;
     const dt = clock[1], info = this.info, physics = this.physics;
-    // the crucible: a pour every so often while there is gold to spare
-    this.pourTimer -= dt;
-    if (this.pouring > 0) {
-      this.pouring -= dt;
-      info.crucible.rate = this.molten < info.goldTarget * 0.6 ? 55 : 0;
-    } else {
-      info.crucible.rate = 0;
-      if (this.pourTimer <= 0) {
-        this.pouring = 4.5;
-        this.pourTimer = 11 + this.rand() * 3;
+    // the crucible: tipped (E), it swings over, pours a ladleful while it is past ~50 degrees, and rights itself
+    if (this.tip >= 0) {
+      const t = (this.tip += dt);
+      let a: number;
+      if (t < 0.7) {
+        const k = t / 0.7;
+        a = -1.2 * k * k * (3 - 2 * k);
+      } else if (t < 2.3) a = -1.2;
+      else if (t < 3.2) {
+        const k = (t - 2.3) / 0.9;
+        a = -1.2 * (1 - k * k * (3 - 2 * k));
+      } else {
+        a = 0;
+        this.tip = -1;
       }
-    }
-    // the basin's cold tap
-    // (gold heaped in the basin pushes water over its rim: counting the spills too, the tap stops then)
+      this.setTilt(a);
+      info.crucible.rate = a < -0.85 ? 55 : 0;
+    } else info.crucible.rate = 0;
+    // the cold tap, while it is on (water that spills out of the tub soaks away; counting all the lab's
+    // water, the tap pauses rather than flooding the planet)
     const waterCap = (info.waterTarget + info.fills.bog.length / 2) * 1.02;
-    info.tap.rate = this.basinWater < info.waterTarget * 0.9 && this.totalWater < waterCap ? 22 : 0;
+    info.tap.rate = this.tapOn && this.totalWater < waterCap ? 22 : 0;
+    // stray gold that expired comes back: nuggets dropping into the tub from under the dome
+    info.respawn.rate = this.molten + this.nuggets < info.goldTarget ? 14 : 0;
     // the bog: a few methane bubbles from its floor every now and then
     this.bubbleTimer -= dt;
     if (this.bubbleTimer <= 0) {
@@ -258,12 +313,22 @@ export class Lab {
     // ---------------------------------------------------------------- a pass over the particles
     let molten = 0, nuggets = 0, basin = 0, water = 0, steam = 0, methane = 0, flames = 0, goldNear = 0, condense = 6, ignite = 0;
     let fn = 0, pops = 0, popX = 0, popY = 0;
-    let recycle = this.pouring > 0 && this.molten + this.nuggets > info.goldTarget ? 3 : 0;
     const bc = Math.cos(info.basinAngle), bs = Math.sin(info.basinAngle), bCos = Math.cos(info.basinHalf * 1.2), bTop = info.waterLevel + 0.6;
     const gc = Math.cos(info.bogAngle), gs = Math.sin(info.bogAngle), gCos = Math.cos(info.bogHalf * 1.1);
     const dx0 = info.domeX, dy0 = info.domeY, dr = info.domeR;
     const tx = info.torchX, ty = info.torchY, bx = info.burnerX, by = info.burnerY;
     const torch = this.torchLit;
+    // the tub's trim line: with more gold kept than the tub's fill, the height leaving the excess above it
+    const hist = this.hist, histLo = info.waterLevel - 1.6, histK = 32 / (bTop - histLo), deep = info.waterLevel - 0.5;
+    let over = this.molten + this.nuggets - this.marked - info.goldTarget * 1.05, cut = bTop;
+    if (over > 0) {
+      for (let k = 31; k >= 0 && over > 0; k--) {
+        over -= hist[k];
+        cut = histLo + k / histK;
+      }
+    }
+    hist.fill(0);
+    let marked = 0;
     const slice = (n >> 3) + 1;
     const end = this.scan + slice > n ? n : this.scan + slice;
     const wx = w.x, wy = w.y;
@@ -284,14 +349,29 @@ export class Lab {
         continue;
       }
       if (mat === MAT_NUGGET) {
-        // a grain already on its way out (blue byte 0) no longer counts
-        if (u8[co + 2] === 0) continue;
         nuggets++;
-        // past the budget while pouring: make room, a few of the heap's grains at a time
-        if (recycle > 0) {
-          recycle--;
-          u8[co + 2] = 0;
-          b2.b2ParticleSystem_SetParticleLifetime(sys.systemId, i, 0.2 + (i & 3) * 0.1);
+        // a grain in the tub stays; outside it gets a lifetime (blue byte 1 marks it: nugget shades keep
+        // that byte at 30..60). While pours have left more gold than the tub's fill, the highest grains
+        // in the tub get one too (cut: from last step's height histogram), so it settles back to full.
+        // A marked grain is kept again only once it is deep in the tub.
+        const px = x - P.cx, py = y - P.cy, d = Math.sqrt(px * px + py * py);
+        const tag = u8[co + 2];
+        const sector = px * bc + py * bs > bCos * d;
+        const inTub = sector && (tag === 1 ? d < deep : d < cut);
+        if (tag === 1) marked++;
+        else if (inTub) {
+          let k = ((d - histLo) * histK) | 0;
+          k = k < 0 ? 0 : k > 31 ? 31 : k;
+          hist[k]++;
+        }
+        if (!inTub) {
+          if (tag !== 1) {
+            u8[co + 2] = 1;
+            b2.b2ParticleSystem_SetParticleLifetime(sys.systemId, i, 20 + (i & 7));
+          }
+        } else if (tag === 1) {
+          u8[co + 2] = 40 + (i & 15);
+          b2.b2ParticleSystem_SetParticleLifetime(sys.systemId, i, 0);
         }
         continue;
       }
@@ -422,7 +502,7 @@ export class Lab {
           // hot gold melts the grain it touches: the two share the heat
           const go = colors + (gold << 2), no = colors + (other << 2);
           const heat = u8[go + 2];
-          if (heat >= 40 && u8[no + 2] !== 0) {
+          if (heat >= 40) {
             melt++;
             const shared = heat - 8;
             u8[go + 2] = shared;
@@ -476,6 +556,7 @@ export class Lab {
     }
     this.molten = molten;
     this.nuggets = nuggets;
+    this.marked = marked;
     this.basinWater = basin;
     this.totalWater = water;
     this.steam = steam;
@@ -502,7 +583,7 @@ export class Lab {
     u8[co + 2] = 40 + (shade >> 1);
     u8[co + 3] = MAT_NUGGET;
     b2.b2ParticleSystem_SetParticleFlags(sys.systemId, i, sys.flags.b2_powderParticle);
-    b2.b2ParticleSystem_SetParticleLifetime(sys.systemId, i, 40 + (i & 15));
+    // (no lifetime: in the tub it stays, outside it the next pass gives it one)
   }
 
   /** methane catches fire: a short-lived flame that rises fast */
