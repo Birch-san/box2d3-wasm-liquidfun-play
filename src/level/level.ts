@@ -85,8 +85,8 @@ export const LEVEL = {
     /** jelly characters: square elastic particle groups with faces and outfits */
     jellies: [
       { place: 'chair', angle: -0.11, size: 0.85, color: 0xff9ecf, outfit: 'sunglasses' },
-      { place: 'beach', angle: 0.05, size: 0.95, color: 0x8fe8ff, outfit: 'none' },
-      { place: 'beach', angle: 0.13, size: 0.8, color: 0xc4ff8a, outfit: 'none' },
+      { place: 'beach', angle: 0.1, size: 0.95, color: 0x8fe8ff, outfit: 'none' },
+      { place: 'beach', angle: 0.17, size: 0.8, color: 0xc4ff8a, outfit: 'none' },
       { place: 'sea', angle: 0.98, size: 0.85, color: 0xffd27a, outfit: 'ring' },
       { place: 'sea', angle: 1.25, size: 0.8, color: 0xd5a8ff, outfit: 'swimsuit' },
       { place: 'sea', angle: -1.75, size: 0.9, color: 0x9effc8, outfit: 'goggles' },
@@ -185,7 +185,8 @@ export const LAUNCH_PADS: { planet: PlanetName; angle: number; to: PlanetName; s
   { planet: 'orange', angle: -Math.PI / 2 + 0.05, to: 'dam' },
   // on the waterfall's lip, under the river: a stronger kick to get out of the water
   { planet: 'escher', angle: 3.6 - 0.16, to: 'orange', speed: 22, reach: 2.4 },
-  { planet: 'ocean', angle: -0.19, to: 'orange' },
+  // past the deck chair and parasol, well clear of the mooring post (jumping over the post must not launch her)
+  { planet: 'ocean', angle: 0.01, to: 'orange' },
   { planet: 'dam', angle: Math.PI / 2, to: 'orange' },
   { planet: 'orange', angle: -Math.PI / 4, to: 'volcano' },
   { planet: 'orange', angle: -1.95, to: 'weather' },

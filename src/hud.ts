@@ -163,7 +163,7 @@ export class Hud {
     if (matchMedia('(pointer: coarse)').matches) this.touch.classList.add('show');
   }
 
-  touchButtons(): [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement] {
+  touchButtons(): [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement] {
     const l = el('button', 'tl', this.touch, '◀');
     const r = el('button', 'tr', this.touch, '▶');
     const j = el('button', 'tj', this.touch, '⤒');
@@ -173,7 +173,11 @@ export class Hud {
     const u = el('button', 'tu', this.touch, '✋');
     this.useButton = u;
     u.style.display = 'none';
-    return [l, r, j, m, p, u];
+    // the wand's mode for touch drags (there is no right button): attract or repel
+    const w = el('button', 'tw', this.touch, '🧲');
+    w.title = 'Wand: attract (tap for repel)';
+    // the prompt itself is clickable too (desktop: clicking the "E / ✋" prompt does the same as E)
+    return [l, r, j, m, p, u, w, this.prompt];
   }
 
   /** a context prompt (what E / the hand button does here); '' hides it. Only touches the DOM on change */

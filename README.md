@@ -144,8 +144,10 @@ planet is analytic buoyancy. The HUD says so too.
 | `M` | sound on / off (also the 🔊 button in the top bar) |
 | on the trampoline | land on it, hold jump (or press it as you sink in) to bounce higher each time |
 
-Touch devices get on-screen buttons (walk, jump, ground pound, magic, and a ✋ "use" button that
-appears when something is in reach). The top bar has a speaker button (sound on / off), warps to every
+Touch devices get on-screen buttons (walk, jump, ground pound, magic, a 🧲/💨 button that switches
+what dragging a finger does between attract and repel, and a ✋ "use" button that appears when something
+is in reach). The "E / ✋ …" prompt that appears near the lever or the mooring post can also be clicked
+or tapped. The top bar has a speaker button (sound on / off), warps to every
 area, dam controls, *Re-moor boat* and settings (frame-rate cap, physics rate, particle quality, worker
 threads, build flavour, camera turn speed, character skin, volume; the sound's state, key and tuning
 are shown there too).

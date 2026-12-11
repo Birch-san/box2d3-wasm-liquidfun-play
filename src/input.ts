@@ -23,6 +23,8 @@ export class Input {
   touchMode = false;
   private touchLeft = false;
   private touchRight = false;
+  /** touch drags repel instead of attract (toggled by the wand button: touch has no right button) */
+  private touchRepel = false;
 
   constructor(canvas: HTMLCanvasElement) {
     addEventListener('keydown', (e) => this.key(e, true));
@@ -45,7 +47,8 @@ export class Input {
         this.mouseX = e.offsetX;
         this.mouseY = e.offsetY;
         this.mouseInside = true;
-        this.attract = true;
+        if (this.touchRepel) this.repel = true;
+        else this.attract = true;
         canvas.setPointerCapture(e.pointerId);
         return;
       }
@@ -61,7 +64,7 @@ export class Input {
       canvas.setPointerCapture(e.pointerId);
     });
     canvas.addEventListener('pointermove', (e) => {
-      if (e.pointerType === 'touch' && this.attract) {
+      if (e.pointerType === 'touch' && (this.attract || this.repel)) {
         this.mouseX = e.offsetX;
         this.mouseY = e.offsetY;
       }
@@ -69,6 +72,7 @@ export class Input {
     const up = (e: PointerEvent) => {
       if (e.pointerType === 'touch') {
         this.attract = false;
+        this.repel = false;
         return;
       }
       if (e.button === 0) {
@@ -136,7 +140,10 @@ export class Input {
   }
 
   /** on-screen touch buttons */
-  bindTouchButtons(left: HTMLElement, right: HTMLElement, jump: HTMLElement, magic: HTMLElement, pound: HTMLElement, use: HTMLElement): void {
+  bindTouchButtons(
+    left: HTMLElement, right: HTMLElement, jump: HTMLElement, magic: HTMLElement, pound: HTMLElement, use: HTMLElement,
+    wand: HTMLElement, prompt: HTMLElement,
+  ): void {
     const hold = (el: HTMLElement, on: (v: boolean) => void) => {
       el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); on(true); });
       el.addEventListener('pointerup', () => on(false));
@@ -148,6 +155,16 @@ export class Input {
     hold(magic, (v) => { if (v) this.burstQueued = true; });
     hold(pound, (v) => { if (v) this.poundQueued = true; });
     hold(use, (v) => { if (v) this.useQueued = true; });
+    // clicking or tapping the context prompt ("E / ✋ untie the boat") does what E does
+    prompt.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.useQueued = true; });
+    // the wand's touch mode: attract <-> repel (DOM work only on the tap, not per frame)
+    wand.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.touchRepel = !this.touchRepel;
+      wand.textContent = this.touchRepel ? '💨' : '🧲';
+      wand.title = this.touchRepel ? 'Wand: repel (tap for attract)' : 'Wand: attract (tap for repel)';
+      wand.classList.toggle('repel', this.touchRepel);
+    });
   }
 
   get throttle(): number {
