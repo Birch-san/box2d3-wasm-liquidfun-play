@@ -4,6 +4,17 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
     <title>Mizuha's Teacup Cosmos ☆ A Tiny Planet Survey</title>
+    <!-- critical styles inline: the loading screen must paint even if the stylesheet or script stalls -->
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #05060f; color: #e9e6ff;
+        font: 13px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif; }
+      #loading { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+        justify-content: center; background: radial-gradient(circle at 50% 40%, #1d1640, #05060f 70%); z-index: 5; }
+      #loading .title { font-size: 28px; color: #ffd25a; }
+      #rescue { display: none; margin-top: 18px; text-align: center; line-height: 2.2; }
+      #rescue a { color: #ffd25a; border: 1px solid #ffd25a55; border-radius: 10px; padding: 4px 12px;
+        text-decoration: none; }
+    </style>
     <link rel="stylesheet" href="./src/style.css" />
   </head>
   <body>
@@ -14,7 +25,17 @@
       <div class="tagline">☆ A Tiny Planet Survey ☆</div>
       <div class="ja" lang="ja">水羽の宙の箱庭</div>
       <div class="sub" id="loading-text">summoning physics…</div>
+      <div id="rescue">
+        still loading? <a href="?flavour=compat&amp;coi=0&amp;quality=low&amp;dpr=1">try a lighter version</a>
+        <a href="./reset.html">reset site data</a>
+      </div>
     </div>
+    <script>
+      // watchdog: a classic script, so it runs even if the module never loads or fails to parse
+      setTimeout(function () {
+        if (!window.__teacupLoaded) document.getElementById('rescue').style.display = 'block';
+      }, 20000);
+    </script>
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>

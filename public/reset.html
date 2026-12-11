@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Reset · Mizuha's Teacup Cosmos</title>
+    <style>
+      body { margin: 0; padding: 24px; background: #05060f; color: #e9e6ff; font: 15px/1.6 system-ui, -apple-system, sans-serif; }
+      a { color: #ffd25a; }
+      pre { white-space: pre-wrap; opacity: 0.8; }
+    </style>
+  </head>
+  <body>
+    <h2>Resetting site data…</h2>
+    <pre id="log"></pre>
+    <p><a href="./">back to the game</a> · <a href="./?flavour=compat&amp;coi=0">game without threads</a></p>
+    <script>
+      // Removes this site's service workers, caches and stored settings. Plain script, no modules,
+      // so it works even when the game page cannot load.
+      (function () {
+        var log = document.getElementById('log');
+        function say(s) { log.textContent += s + '\n'; }
+        say('cross-origin isolated: ' + (self.crossOriginIsolated === true));
+        say('controlled by a service worker: ' + !!(navigator.serviceWorker && navigator.serviceWorker.controller));
+        try { localStorage.clear(); sessionStorage.clear(); say('cleared stored settings'); } catch (e) { say('storage: ' + e); }
+        var jobs = [];
+        if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+          jobs.push(navigator.serviceWorker.getRegistrations().then(function (regs) {
+            say('service workers found: ' + regs.length);
+            return Promise.all(regs.map(function (r) { return r.unregister(); }));
+          }));
+        }
+        if (self.caches && caches.keys) {
+          jobs.push(caches.keys().then(function (keys) {
+            say('caches found: ' + keys.length);
+            return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+          }));
+        }
+        Promise.all(jobs).then(function () { say('done. Close this tab, then open the game again.'); },
+          function (e) { say('error: ' + e); });
+      })();
+    </script>
+  </body>
+</html>

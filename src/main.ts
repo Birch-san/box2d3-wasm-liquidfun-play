@@ -68,6 +68,8 @@ async function main(): Promise<void> {
   Object.assign(globalThis, { game, clock });
   game.start();
   loaded = true;
+  (globalThis as { __teacupLoaded?: boolean }).__teacupLoaded = true;
+  document.getElementById('rescue')!.style.display = 'none';
   document.getElementById('loading')!.classList.add('done');
 }
 
