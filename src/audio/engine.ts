@@ -7,7 +7,9 @@
 //   typed array copy and two atomic operations, no allocation;
 // - otherwise: records are batched into one of a few preallocated ArrayBuffers that is transferred to
 //   the worklet at most every 40 ms and handed back after reading (no buffer is ever allocated; the
-//   message events themselves are the only garbage, a few per second).
+//   message events themselves are the only garbage, a few per second). The limit is a rate, not a
+//   delay: a batch goes out at the end of the frame that filled it when the last one went 40 ms or
+//   more ago, so a lone sound (a jump after a quiet moment) is not held back.
 import { EV_PANIC, HEADER_INTS, REC, RING } from './protocol';
 import workletUrl from './worklet.ts?worker&url';
 
@@ -113,7 +115,8 @@ export class AudioEngine {
   private readonly pool: ArrayBuffer[] = [];
   private batch: Float32Array | null = null;
   private batchCount = 0;
-  private flushTimer = 0;
+  /** seconds since the last batch was posted */
+  private sinceFlush = 1.5;
   /** events dropped because the channel was full (stats) */
   dropped = 0;
   sent = 0;
@@ -303,12 +306,12 @@ export class AudioEngine {
     this.sent++;
   }
 
-  /** per frame: the fallback channel posts its batch (at most every 40 ms) */
+  /** end of each frame: the fallback channel posts its batch (at most every 40 ms) */
   frame(dt: number): void {
+    this.sinceFlush += dt;
     if (!this.batch || this.batchCount === 0 || !this.node) return;
-    this.flushTimer += dt;
-    if (this.flushTimer < 0.04) return;
-    this.flushTimer = 0;
+    if (this.sinceFlush < 0.04) return;
+    this.sinceFlush = 0;
     this.batch[0] = this.batchCount;
     const buf = this.batch.buffer as ArrayBuffer;
     this.batch = null;

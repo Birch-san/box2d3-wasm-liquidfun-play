@@ -119,6 +119,11 @@ export class Particles {
   private burstX = 0;
   private burstY = 0;
   private burstPending = 0;
+  /**
+   * conjured (burst) particles still alive, estimated: added per burst, decaying with their mean
+   * lifetime (13 s). The water stream (held F / the wand's water mode) stops at a budget
+   */
+  readonly conjured = new Float64Array(1);
   readonly flags;
   createdTotal = 0;
 
@@ -251,6 +256,7 @@ export class Particles {
   }
 
   requestBurst(x: number, y: number, n: number): void {
+    this.conjured[0] += n;
     this.burstX = x;
     this.burstY = y;
     this.burstPending += n;
@@ -321,6 +327,7 @@ export class Particles {
         if (this.emitOne()) count++;
       }
     }
+    this.conjured[0] -= this.conjured[0] * dt / 13;
     if (this.burstPending > 0) {
       const n = this.burstPending;
       this.burstPending = 0;

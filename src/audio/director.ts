@@ -34,7 +34,7 @@ import { LEVEL, type PlanetName } from '../level/level';
 
 /** rate limit slots: the Sfx ids, then the polled sounds */
 const R_STEP = Sfx.Count, R_STROKE = Sfx.Count + 1, R_CREAK = Sfx.Count + 2, R_CRACKLE = Sfx.Count + 3,
-  R_SPARKLE = Sfx.Count + 4, R_RAINDROP = Sfx.Count + 5, R_JUMP = Sfx.Count + 6, R_SLOTS = Sfx.Count + 8;
+  R_SPARKLE = Sfx.Count + 4, R_RAINDROP = Sfx.Count + 5, R_JUMP = Sfx.Count + 6, R_SKID = Sfx.Count + 7, R_SLOTS = Sfx.Count + 8;
 
 const enum Lo { LP = 0, BP = 1, HP = 2 }
 const enum Tex { White = 0, Crackle = 1, Brown = 2 }
@@ -59,6 +59,7 @@ export class SoundDirector {
   private seed = 99991;
   // trackers
   private jumpsSeen = 0;
+  private skidsSeen = 0;
   private jumpIdx = 0;
   private lastLand = -99;
   private stepIndex = 0;
@@ -123,7 +124,6 @@ export class SoundDirector {
     const dt = clock[0];
     this.time += dt;
     const g = this.game, w = g.witch;
-    this.engine.frame(dt);
     const live = this.engine.live;
     // the view (camera frame: x axis rotated by the camera angle)
     const v = g.view;
@@ -143,6 +143,7 @@ export class SoundDirector {
       // keep the trackers current, so nothing bursts out when the sound starts
       sfx.count = 0;
       this.jumpsSeen = w.jumps;
+      this.skidsSeen = w.skids;
       this.brokeSeen = g.boat.brokeAt;
       this.wasLive = false;
       return;
@@ -169,6 +170,8 @@ export class SoundDirector {
     // every frame: code that runs only now and then stays in V8's baseline tiers, where every double
     // is a heap number (garbage); run every frame it is optimised. Sends only happen on changes.
     this.beds();
+    // post this frame's events now (the fallback channel's batch), not a frame later
+    this.engine.frame(dt);
   }
 
   private sendKey(): void {
@@ -779,7 +782,43 @@ export class SoundDirector {
 
   // ---------------------------------------------------------------------------------- polled sounds
   /** what is under her feet */
-  private surface(): number {
+  /** a skid's scrape: band-passed noise sweeping down, grainy on loose ground, a swish in water */
+  private skid(surf: number, k: number): void {
+    const e = this.begin(INST_NOISE, 0.07 + 0.09 * k);
+    e[Z_ATTACK] = 0.006;
+    e[Z_MODE] = Lo.BP;
+    e[Z_DUR] = 0.16 + 0.12 * k;
+    e[Z_F0] = 2600;
+    e[Z_F1] = 900;
+    e[Z_Q] = 1.6;
+    switch (surf) {
+      case Surface.Water:
+      case Surface.Foam:
+        e[Z_F0] = 1700; e[Z_F1] = 520; e[Z_Q] = 0.9; e[Z_DUR] += 0.08;
+        break;
+      case Surface.Sand:
+      case Surface.Grass:
+      case Surface.Leaves:
+        e[Z_TEXTURE] = Tex.Crackle; e[Z_DENSITY] = 2400;
+        break;
+      case Surface.Mud:
+      case Surface.Gum:
+        e[Z_MODE] = Lo.LP; e[Z_F0] = 900; e[Z_F1] = 260; e[Z_Q] = 4;
+        break;
+      case Surface.Tile:
+      case Surface.Candy:
+      case Surface.Metal:
+        // a squeak on hard, smooth ground
+        e[Z_F0] = 3400; e[Z_F1] = 2600; e[Z_Q] = 7; e[Z_DUR] *= 0.7;
+        break;
+      default:
+        break;
+    }
+    this.send();
+  }
+
+  /** what she stands on (footsteps, skids; the skid dust's colour) */
+  surface(): number {
     const g = this.game, w = g.witch;
     if (w.mud > 0.25) return Surface.Mud;
     if (w.gum > 0.2) return Surface.Gum;
@@ -905,6 +944,11 @@ export class SoundDirector {
         this.send();
       }
       this.jumpIdx++;
+    }
+    // a skid: a short scrape (its colour from the ground), louder the faster she was going
+    if (w.skids !== this.skidsSeen) {
+      this.skidsSeen = w.skids;
+      if (this.ok(R_SKID, 0.15)) this.skid(this.surface(), Math.min(1, Math.abs(w.walkSpeed) / w.maxSpeed));
     }
     // footsteps and swim strokes from the walk cycle (one every half cycle)
     const step = Math.floor(g.witchAnim.phase / Math.PI);

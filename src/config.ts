@@ -4,6 +4,7 @@
 
 export type Quality = 'low' | 'medium' | 'high' | 'ultra';
 export type FlavourRequest = 'auto' | 'deluxe' | 'compat';
+export type GpuGuard = 0 | 1 | 2;
 
 export interface Settings {
   /** render frame rate cap in Hz; 0 renders on every animation frame */
@@ -19,6 +20,17 @@ export interface Settings {
   maxSteps: number;
   /** device pixel ratio cap */
   maxDpr: number;
+  /**
+   * adaptive render scale: step the resolution down (below maxDpr) while the GPU cannot keep up, and
+   * back up when there is headroom. `?dpr=<n>` fixes the resolution (off), `?dpr=auto` turns it on
+   */
+  adaptiveDpr: boolean;
+  /**
+   * GPU frame-queue guard: don't submit a frame while the GPU is still working on earlier ones (lower
+   * input latency on a slow GPU). 0 off (the browser queues frames), 1 one frame in flight, 2 strict
+   * (no frame in flight). `?gpuguard=0|1|2`
+   */
+  gpuGuard: GpuGuard;
   stats: boolean;
   /** camera rotation speed multiplier */
   camTurn: number;
@@ -28,6 +40,15 @@ export interface Settings {
   debug: boolean;
   /** never pause the particle systems of regions out of view (for measurements: ?nopause=1) */
   noPause: boolean;
+  /** on-screen touch button size */
+  touchSize: 'small' | 'medium' | 'large';
+  /** debug: draw the composite pass this many extra times (an artificially slow GPU: ?gpuload=N) */
+  gpuLoad: number;
+  /**
+   * the GPU progress marker of the frame-queue guard: a reusable occlusion query (default: allocates
+   * nothing) or a fence (?gpusync=fence: a new WebGLSync object per frame, ~17 B of garbage)
+   */
+  gpuSync: 'fence' | 'query';
   /** sound off (M, or the speaker button) */
   muted: boolean;
   /** master volume 0..1 */
@@ -59,11 +80,16 @@ const defaults = (): Settings => ({
   flavour: 'auto',
   maxSteps: 3,
   maxDpr: 2,
+  adaptiveDpr: true,
+  gpuGuard: 1,
+  touchSize: 'medium',
   stats: false,
   debug: false,
   camTurn: 1,
   skin: 'magical',
   noPause: false,
+  gpuLoad: 0,
+  gpuSync: 'query',
   muted: false,
   volume: 0.7,
 });
@@ -91,13 +117,25 @@ export function loadSettings(): Settings {
   const f = p.get('flavour');
   if (f === 'auto' || f === 'deluxe' || f === 'compat') s.flavour = f;
   s.maxSteps = Math.round(num(p.get('maxSteps'), s.maxSteps, 1, 10));
-  s.maxDpr = num(p.get('dpr'), s.maxDpr, 0.5, 4);
+  const dpr = p.get('dpr');
+  if (dpr === 'auto') s.adaptiveDpr = true;
+  else if (dpr !== null && dpr !== '' && Number.isFinite(Number(dpr))) {
+    s.maxDpr = num(dpr, s.maxDpr, 0.5, 4);
+    s.adaptiveDpr = false;
+  }
+  const ts = p.get('touchsize');
+  if (ts === 'small' || ts === 'medium' || ts === 'large') s.touchSize = ts;
+  const guard = p.get('gpuguard');
+  if (guard === '0' || guard === '1' || guard === '2') s.gpuGuard = Number(guard) as GpuGuard;
   if (p.has('stats')) s.stats = p.get('stats') !== '0';
   s.camTurn = num(p.get('camTurn'), s.camTurn, 0.3, 3);
   const skin = p.get('skin');
   if (skin === 'witch' || skin === 'magical') s.skin = skin;
   if (p.has('debug')) s.debug = p.get('debug') !== '0';
   s.noPause = p.has('nopause') && p.get('nopause') !== '0';
+  // debug flags: from the address only, never from storage
+  s.gpuLoad = Math.round(num(p.get('gpuload'), 0, 0, 2000));
+  s.gpuSync = p.get('gpusync') === 'fence' ? 'fence' : 'query';
   if (p.has('mute')) s.muted = p.get('mute') !== '0';
   s.volume = num(p.get('volume'), s.volume, 0, 1);
   return s;

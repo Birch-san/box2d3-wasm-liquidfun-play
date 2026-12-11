@@ -26,6 +26,7 @@ import type { Physics } from '../physics/physics';
 import type { Particles } from '../physics/particles';
 import { Atlas } from './art';
 import { GpuTimers } from './timers';
+import type { GpuGate } from './gpuGate';
 import { TAU } from '../math';
 
 export interface View {
@@ -82,6 +83,12 @@ export class Renderer {
   /** scratch arrays for uniforms: uniform*f with double arguments would box them (garbage) */
   private readonly f1 = new Float32Array(1);
   private readonly f2 = new Float32Array(2);
+  /** the adaptive render scale's device pixel ratio limit (Infinity: none) */
+  dprLimit = Infinity;
+  /** the GPU frame-queue guard: a progress marker after the frame's last draws */
+  gate: GpuGate | null = null;
+  /** debug (?gpuload=N): draw the composite this many extra times, an artificially slow GPU */
+  extraComposites = 0;
   /** profiling aid: bit 1 background, 2 sprites+meshes, 4 sand, 8 ocean, 16 splat, 32 blur, 64 composite, 128 overlays */
   skip = 0;
 
@@ -227,7 +234,7 @@ export class Renderer {
   }
 
   resize(): void {
-    const dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr, this.dprLimit);
     const w = Math.max(1, Math.round(this.canvas.clientWidth * dpr));
     const h = Math.max(1, Math.round(this.canvas.clientHeight * dpr));
     if (w === this.width && h === this.height && dpr === this.dpr && this.scene) return;
@@ -547,7 +554,18 @@ export class Renderer {
     gl.uniform1fv(cu['u_scale'], this.f1);
     this.f1[0] = 0.012;
     gl.uniform1fv(cu['u_refract'], this.f1);
+    this.gate?.begin();
     if (!(this.skip & 64)) gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (this.extraComposites > 0) {
+      // the same composite again, blended 50/50 with itself: the picture does not change, but every
+      // pixel is shaded again (an opaque overdraw would be culled by a tile-based GPU's hidden surface
+      // removal and cost nothing)
+      gl.enable(gl.BLEND);
+      gl.blendColor(0, 0, 0, 0.5);
+      gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
+      for (let k = 0; k < this.extraComposites; k++) gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.disable(gl.BLEND);
+    }
     gl.activeTexture(gl.TEXTURE0);
     timers.end();
 
@@ -560,6 +578,7 @@ export class Renderer {
     if (!(this.skip & 128)) drawOverlays(sb);
     sb.flush();
     timers.end();
+    this.gate?.end();
     timers.frameEnd();
   }
 }

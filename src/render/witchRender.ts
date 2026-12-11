@@ -1,6 +1,8 @@
 // Draws the heroine from atlas parts with a little procedural animation: walk cycle and bob, jump,
 // fall, flight and ground-pound poses, hair / cape / ribbon / hat lag (springs), blinking, a wand arm
-// that points at the cursor while casting, and a squishy turn when she changes direction.
+// that points at the cursor while casting, and a skid pose when she turns round at speed (leaning
+// back against her motion, front foot planted ahead, arms thrown back, hair, skirt, ribbon and cape
+// swinging forward); the turn itself is a one-frame snap of her facing, as in classic platformers.
 //
 // Two skins share one skeleton: the magical girl (default) and the original witch (?skin=witch or
 // the settings menu). A skin is data: an ordered list of slots (part, attachment point, which
@@ -67,6 +69,9 @@ export class WitchAnimator {
   /** walk / swim cycle phase (a footstep or a stroke every pi) */
   phase = 0;
   private flip = 1;
+  /** skid lean (radians, eased in and out over a few frames) */
+  private lean = 0;
+  private wasSkid = false;
   private readonly cape = new Spring();
   private readonly hair = new Spring();
   private readonly hat = new Spring();
@@ -86,19 +91,31 @@ export class WitchAnimator {
     if (w.swimming) this.phase += dt * (4 + speed * 1.5);
     else if (w.onGround) this.phase += speed * dt * 2.6;
     else this.phase += dt * 2;
-    this.flip += (w.facing - this.flip) * (1 - Math.exp(-dt * 16));
+    // the turn is a snap (no mirroring animation): during a skid `facing` is still her old direction
+    this.flip = w.facing;
+    const skid = w.skidding && w.onGround;
+    this.lean += ((skid ? 0.3 : 0) - this.lean) * (1 - Math.exp(-dt * 30));
+    if (skid && !this.wasSkid) {
+      // the brake throws what hangs loose forward at once (a skid lasts only ~0.1 s at full speed)
+      this.hair.v = this.hair.v + 14;
+      this.cape.v = this.cape.v + 14;
+      this.ribbon.v = this.ribbon.v + 16;
+      this.hat.v = this.hat.v + 6;
+    }
+    this.wasSkid = skid;
     // facing-relative motion: positive = forward
     const forward = w.walkSpeed * w.facing;
-    this.cape.target = w.swimming ? 0.7 : clamp(-forward * 0.1 + w.upSpeed * 0.06, -1.0, 0.35);
-    this.cape.omega = 9;
+    // skidding, what hangs loose swings forward (her momentum carries it on)
+    this.cape.target = w.swimming ? 0.7 : skid ? 0.6 : clamp(-forward * 0.1 + w.upSpeed * 0.06, -1.0, 0.35);
+    this.cape.omega = skid ? 22 : 9;
     this.cape.step();
-    this.ribbon.target = w.swimming ? 0.9 + 0.2 * Math.sin(this.phase * 0.7) : clamp(-forward * 0.13 + w.upSpeed * 0.08, -1.2, 0.5);
-    this.ribbon.omega = 7;
+    this.ribbon.target = w.swimming ? 0.9 + 0.2 * Math.sin(this.phase * 0.7) : skid ? 0.75 : clamp(-forward * 0.13 + w.upSpeed * 0.08, -1.2, 0.5);
+    this.ribbon.omega = skid ? 20 : 7;
     this.ribbon.step();
-    this.hair.target = w.swimming ? 0.6 + 0.15 * Math.sin(this.phase) : clamp(-forward * 0.07 + w.upSpeed * 0.06, -0.8, 0.35);
-    this.hair.omega = 10;
+    this.hair.target = w.swimming ? 0.6 + 0.15 * Math.sin(this.phase) : skid ? 0.55 : clamp(-forward * 0.07 + w.upSpeed * 0.06, -0.8, 0.35);
+    this.hair.omega = skid ? 24 : 10;
     this.hair.step();
-    this.hat.target = clamp(-forward * 0.035 - w.upSpeed * 0.02, -0.35, 0.25);
+    this.hat.target = skid ? 0.3 : clamp(-forward * 0.035 - w.upSpeed * 0.02, -0.35, 0.25);
     this.hat.omega = 12;
     this.hat.step();
     this.blink -= dt;
@@ -108,14 +125,23 @@ export class WitchAnimator {
   /** cast: world position of the magic (cursor) */
   draw(batch: SpriteBatch, atlas: Atlas, w: Witch, cast: Float64Array, casting: boolean): void {
     const P = atlas.parts;
-    const flip = Math.abs(this.flip) < 0.15 ? Math.sign(this.flip || 1) * 0.15 : this.flip;
-    const c = Math.cos(w.angle), s = Math.sin(w.angle);
+    const flip = this.flip;
+    // the skid lean: the whole figure tips back against her motion about her feet (0.87 m below the
+    // body centre), so the feet stay planted
+    const la = w.angle + this.lean * flip;
+    const c = Math.cos(la), s = Math.sin(la);
+    const c0 = Math.cos(w.angle), s0 = Math.sin(w.angle);
+    const ox = w.x + s0 * 0.87 - s * 0.87, oy = w.y - c0 * 0.87 + c * 0.87;
     const speed = Math.abs(w.walkSpeed);
     const k = w.onGround && !w.swimming ? clamp(speed / 3, 0, 1) : 0;
     const swing = Math.sin(this.phase) * 0.6 * k;
     const bob = Math.abs(Math.sin(this.phase)) * 0.045 * k;
-    let legF = swing, legB = -swing, armF = -swing * 0.7, armB = swing * 0.7;
-    if (w.swimming && !w.onGround) {
+    let legF = swing, legB = -swing, armF = -swing * 0.7, armB = swing * 0.7, dress = -swing * 0.04;
+    if (w.skidding && w.onGround) {
+      // skid: front foot braced ahead, back leg bent under her, both arms flung back for balance,
+      // the skirt's hem swinging forward
+      legF = 0.42; legB = -0.12; armF = -1.45; armB = -0.95; dress = 0.2;
+    } else if (w.swimming && !w.onGround) {
       // paddling arms and kicking feet; skirt and hair float (springs above)
       const p = this.phase;
       armF = -1.6 + Math.sin(p) * 1.1;
@@ -152,7 +178,7 @@ export class WitchAnimator {
     anim[A_RIBBON] = this.ribbon.x;
     anim[A_LEG_B] = legB;
     anim[A_ARM_B] = armB;
-    anim[A_DRESS] = -swing * 0.04;
+    anim[A_DRESS] = dress;
     anim[A_LEG_F] = legF;
     anim[A_HEAD] = this.hair.x * 0.15;
     anim[A_HAT] = this.hat.x;
@@ -161,8 +187,8 @@ export class WitchAnimator {
 
     const R = this.r;
     R[7] = flip;
-    R[8] = w.x;
-    R[9] = w.y;
+    R[8] = ox;
+    R[9] = oy;
     R[10] = c;
     R[11] = s;
     const surprised = (!w.onGround && !w.swimming && w.upSpeed < -5) || w.pounding || w.diving > 0;
@@ -190,10 +216,10 @@ export class WitchAnimator {
     // wand tip and feet in world space
     const wandA = anim[A_WAND];
     const tipLx = (handX + Math.cos(wandA) * 0.46) * flip, tipLy = handY + Math.sin(wandA) * 0.46;
-    this.wandX = w.x + c * tipLx - s * tipLy;
-    this.wandY = w.y + s * tipLx + c * tipLy;
-    this.footX = w.x + s * 0.85;
-    this.footY = w.y - c * 0.85;
+    this.wandX = ox + c * tipLx - s * tipLy;
+    this.wandY = oy + s * tipLx + c * tipLy;
+    this.footX = w.x + s0 * 0.85;
+    this.footY = w.y - c0 * 0.85;
   }
 
   /** registers: 4 lx, 5 ly, 6 rotation, 7 flip, 8 x, 9 y, 10 cos, 11 sin, 12 shade */

@@ -29,8 +29,13 @@ import { Bubble } from './bubble';
 import { Gum } from './gum';
 import { SoundDirector } from './audio/director';
 import { Sfx, sfx } from './audio/events';
+import { Surface } from './physics/materials';
+import { GpuGate } from './render/gpuGate';
+import { PerfMonitor } from './perf';
 
 const FLUID_SCALE = { low: 0.35, medium: 0.45, high: 0.5, ultra: 0.7 } as const;
+/** conjured water a system may hold from the held stream (each system has room for 6 bursts) */
+const WATER_BUDGET = LEVEL.budget.burst * 5;
 
 export class Game {
   readonly physics: Physics;
@@ -58,6 +63,10 @@ export class Game {
   readonly ripples = new Ripples();
   readonly witchAnim = new WitchAnimator();
   readonly taskSystem: TaskSystem | null;
+  /** GPU frame-queue guard (and the GPU side of the latency stats) */
+  readonly gate: GpuGate;
+  /** latency, frame-time diagnosis and the adaptive render scale */
+  readonly perf: PerfMonitor;
 
   time = 0;
   readonly view: View = { x: 0, y: 0, angle: 0, height: 18, time: 0 };
@@ -70,6 +79,7 @@ export class Game {
   private rippleTimer = 0;
   private mistTimer = 0;
   private sparkleTimer = 0;
+  private skidTimer = 0.5;
 
   // stats
   frameMs = 0;
@@ -150,6 +160,10 @@ export class Game {
     this.input = new Input(canvas);
     this.renderer = new Renderer(canvas, this.level, this.physics, this.systemList, images, FLUID_SCALE[settings.quality], settings.maxDpr);
     this.renderer.showDebug = settings.debug;
+    this.renderer.extraComposites = settings.gpuLoad;
+    this.gate = new GpuGate(this.renderer.gl, settings.gpuGuard, settings.gpuSync);
+    this.renderer.gate = this.gate;
+    this.gate.touch = this.input.stamps;
     this.witchAnim.skin = settings.skin;
     this.drawWorldBound = (b) => this.drawWorld(b);
     this.drawOverlayBound = (b) => this.drawOverlay(b);
@@ -160,7 +174,13 @@ export class Game {
     this.loop = new FrameLoop({
       step: () => this.step(),
       render: (steps) => this.render(steps),
+      gpuReady: () => {
+        this.gate.r[2] = this.loop.stats[5];
+        return this.gate.ready();
+      },
     });
+    this.perf = new PerfMonitor(this.loop, this.gate, this.renderer, settings.adaptiveDpr,
+      () => this.hud.message(this.perf.lastChangeText));
     this.loop.setPhysicsHz(settings.physicsHz);
     this.loop.capHz = settings.fpsCap;
     this.loop.maxSteps = settings.maxSteps;
@@ -244,6 +264,11 @@ export class Game {
     const physics = this.physics;
     physics.field.time = this.time;
     const input = this.input;
+    // this step consumes the input events so far (latency stats)
+    this.perf.consume(input.stamps);
+    // the cursor under the current pointer position (with the last rendered view), so the magic does
+    // not lag a frame behind the pointer
+    this.renderer.screenToWorld(this.view, input.mouseX, input.mouseY, this.mouseWorld);
 
     // the witch's magic follows the cursor
     const mode = input.magicMode;
@@ -263,6 +288,7 @@ export class Game {
       sfx.push(Sfx.Burst);
       this.systemAt(this.mouseWorld[0], this.mouseWorld[1]).requestBurst(this.mouseWorld[0], this.mouseWorld[1], LEVEL.budget.burst);
     }
+    this.conjureStream();
     if (input.useQueued) {
       input.useQueued = false;
       if (!this.boat.use() && this.nearLever()) this.toggleDam();
@@ -313,7 +339,31 @@ export class Game {
     const k = 0.05;
     this.stepMsAvg += (physics.stats.stepMs - this.stepMsAvg) * k;
     this.gravityMsAvg += (physics.field.particlePassMs - this.gravityMsAvg) * k;
-    this.particleMsAvg += (performance.now() - t0 - this.particleMsAvg) * k;
+    // (one clock read per step: performance.now() returns a new heap number, i.e. garbage)
+    const ms = performance.now() - t0;
+    this.particleMsAvg += (ms - this.particleMsAvg) * k;
+    this.loop.stats[2] += ms;
+  }
+
+  /**
+   * water held at the pointer (F held, or a finger in the wand's water mode): after the press's splash,
+   * a small burst every 0.1 s (140 particles/s) into the system under the pointer, while that system's
+   * conjured particles (an estimate that decays with their lifetime) stay under WATER_BUDGET, so it
+   * cannot flood a system or crowd out its own emitters
+   */
+  private readonly stream = new Float64Array(1);
+  private conjureStream(): void {
+    const s = this.stream;
+    if (!this.input.waterHeld) {
+      s[0] = -0.25;
+      return;
+    }
+    s[0] += clock[1];
+    if (s[0] < 0.1) return;
+    s[0] -= 0.1;
+    const x = this.mouseWorld[0], y = this.mouseWorld[1];
+    const sys = this.systemAt(x, y);
+    if (sys.conjured[0] < WATER_BUDGET) sys.requestBurst(x, y, 14);
   }
 
   // ------------------------------------------------------------------ springboards and ground pound
@@ -535,7 +585,11 @@ export class Game {
     this.effects();
     this.renderer.uploadParticles();
     this.renderer.skyMeteors = this.volcano.sky;
+    // the frame's GPU marker carries the earliest input it includes (input to GPU done)
+    this.gate.r[0] = this.perf.pending[0];
     this.renderer.render(v, this.drawWorldBound, this.drawOverlayBound, this.ripples.data);
+    this.perf.rendered();
+    this.perf.frame();
 
     // heap growth watch (should stay at 0 after the reservation)
     const heap = this.physics.mem.heapBytes();
@@ -544,7 +598,9 @@ export class Game {
       this.lastHeapBytes = heap;
     }
     this.frames++;
-    this.frameMs += (performance.now() - t0 - this.frameMs) * 0.05;
+    const ms = performance.now() - t0;
+    this.frameMs += (ms - this.frameMs) * 0.05;
+    this.loop.stats[3] += ms;
     this.updatePrompt();
     this.sound.frame();
     this.hud.update(frameDt);
@@ -603,6 +659,17 @@ export class Game {
           this.sparkles.emit();
         }
       }
+    }
+    // a skid: puffs of dust (or spray) kicked forward from her feet while she brakes
+    if (w.skidding && w.onGround) {
+      this.skidTimer += dt;
+      while (this.skidTimer > 0.03) {
+        this.skidTimer -= 0.03;
+        this.skidPuff();
+        this.skidPuff();
+      }
+    } else {
+      this.skidTimer = 0.031; // the first puff comes with the first skid frame
     }
     // water: splashes on entry/exit, bubbles while diving, drips after getting out
     if (w.splashEvent !== 0) {
@@ -706,6 +773,51 @@ export class Game {
       const d = Math.sqrt(dx * dx + dy * dy);
       if (Math.abs(d - oc.radius) < 1 && (w.vx * w.vx + w.vy * w.vy) > 1) this.ripples.spawn(w.x, w.y, 0.08);
     }
+  }
+
+  /** one puff from her feet, coloured by the ground (constant numbers: no garbage) */
+  private skidPuff(): void {
+    const w = this.witch;
+    const m = w.walkSpeed >= 0 ? 1 : -1;
+    const tx = w.upy * m, ty = -w.upx * m; // along her motion
+    const fx = this.witchAnim.footX + tx * 0.25, fy = this.witchAnim.footY + ty * 0.25;
+    const surf = this.sound.surface();
+    const sp = 1.2 + Math.random() * 1.6, up = 0.4 + Math.random() * 1.2;
+    if (surf === Surface.Water || surf === Surface.Foam) {
+      // spray: droplets thrown forward and up
+      for (let k = 0; k < 3; k++) {
+        const ea = this.sparkles.a;
+        ea[0] = fx + (Math.random() - 0.5) * 0.3;
+        ea[1] = fy + (Math.random() - 0.5) * 0.3;
+        ea[2] = tx * sp * 1.3 + w.upx * (up + 1.5);
+        ea[3] = ty * sp * 1.3 + w.upy * (up + 1.5);
+        ea[4] = 0.5;
+        ea[5] = 0.08;
+        ea[6] = 200;
+        ea[7] = 235;
+        ea[8] = 255;
+        this.sparkles.emit();
+      }
+      return;
+    }
+    let r = 205, g = 195, bl = 185;
+    if (surf === Surface.Sand) { r = 230; g = 205; bl = 150; }
+    else if (surf === Surface.Mud) { r = 120; g = 86; bl = 56; }
+    else if (surf === Surface.Grass || surf === Surface.Leaves) { r = 175; g = 165; bl = 115; }
+    else if (surf === Surface.Fruit) { r = 255; g = 200; bl = 130; }
+    else if (surf === Surface.Gum) { r = 255; g = 160; bl = 210; }
+    else if (surf === Surface.Tile || surf === Surface.Candy || surf === Surface.Metal) { r = 235; g = 235; bl = 245; }
+    const ea = this.smoke.a;
+    ea[0] = fx;
+    ea[1] = fy;
+    ea[2] = tx * sp + w.upx * up;
+    ea[3] = ty * sp + w.upy * up;
+    ea[4] = 0.45 + Math.random() * 0.25;
+    ea[5] = 0.26 + Math.random() * 0.18;
+    ea[6] = r;
+    ea[7] = g;
+    ea[8] = bl;
+    this.smoke.emit();
   }
 
   private drawWorld(b: SpriteBatch): void {

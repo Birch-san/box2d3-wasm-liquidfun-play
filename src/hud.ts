@@ -1,6 +1,7 @@
 // Minimal DOM HUD: controls hint, stats (toggle), settings, warps, resets. Text updates at most 4x/s.
 import type { Game } from './game';
-import { loadSettings, reloadWith, saveSettings, type Quality } from './config';
+import { loadSettings, reloadWith, saveSettings, type GpuGuard, type Quality } from './config';
+import type { RollingStat } from './perf';
 import { WARPS } from './level/level';
 import { isAppleMobile, isolationForced, isolationRefused } from './platform';
 
@@ -43,7 +44,7 @@ export class Hud {
     const hint = el('div', 'hud hint', root);
     hint.innerHTML =
       '<b>A/D</b> or <b>←/→</b> walk · <b>Space</b> jump · <b>S</b>/<b>↓</b> ground pound · jump on a springboard to fly to another planet (hold jump to steer)<br>' +
-      '<b>Hold mouse</b>: attract water (magic) · <b>right / shift</b>: repel · <b>F</b>: conjure water · ' +
+      '<b>Hold mouse</b>: attract water (magic) · <b>right / shift</b>: repel · <b>F</b>: conjure water (hold: a stream) · ' +
       '<b>E</b>: dam lever, untie the boat · on the boat <b>A/D</b> sail · <b>R</b>: refill dam · <b>wheel</b>: zoom · <b>H</b>: stats · <b>G</b>: collision + gravity overlay · <b>M</b>: sound on/off';
     const note = el('div', 'hud note', root);
     note.textContent = 'Splashy water, sand, honey, foam, mud and jellies are particles (LiquidFun for Box2D v3); ' +
@@ -141,6 +142,29 @@ export class Hud {
       game.witchAnim.skin = s.skin;
       saveSettings(s);
     }));
+    // render resolution: adaptive (steps down while the GPU cannot keep up) or a fixed pixel ratio cap
+    const dprOptions: [string, string][] = [['auto', 'auto (adaptive, up to 2×)']];
+    for (const d of [0.5, 0.75, 1, 1.25, 1.5, 2, 3]) dprOptions.push([String(d), `${d}× (fixed)`]);
+    if (!s.adaptiveDpr && !dprOptions.some(([v]) => v === String(s.maxDpr))) dprOptions.push([String(s.maxDpr), `${s.maxDpr}× (fixed)`]);
+    row('Resolution', select(dprOptions, s.adaptiveDpr ? 'auto' : String(s.maxDpr), (v) => {
+      s.adaptiveDpr = v === 'auto';
+      s.maxDpr = s.adaptiveDpr ? 2 : Number(v);
+      game.renderer.maxDpr = s.maxDpr;
+      game.perf.setAdaptive(s.adaptiveDpr);
+      saveSettings(s);
+    }));
+    // the GPU frame-queue guard (src/render/gpuGate.ts): off only to compare
+    row('GPU frame queue', select([['1', 'guard: 1 frame in flight'], ['2', 'guard: strict (0 in flight)'], ['0', 'off (browser queues)']],
+      String(s.gpuGuard), (v) => {
+        s.gpuGuard = Number(v) as GpuGuard;
+        game.gate.mode = s.gpuGuard;
+        saveSettings(s);
+      }));
+    row('Touch button size', select([['small', 'small'], ['medium', 'medium'], ['large', 'large']], s.touchSize, (v) => {
+      s.touchSize = v as typeof s.touchSize;
+      document.documentElement.dataset.touchSize = s.touchSize;
+      saveSettings(s);
+    }));
     row('Volume', select([['0.25', '25%'], ['0.45', '45%'], ['0.7', '70%'], ['1', '100%']],
       String([0.25, 0.45, 0.7, 1].reduce((a, b) => Math.abs(b - s.volume) < Math.abs(a - s.volume) ? b : a)), (v) => {
         s.volume = Number(v);
@@ -167,24 +191,40 @@ export class Hud {
     this.prompt = el('div', 'hud prompt', root);
     this.prompt.style.display = 'none';
     this.touch = el('div', 'hud touch', root);
+    // touch button size (fixed CSS pixels: about the same physical size on every phone)
+    document.documentElement.dataset.touchSize = s.touchSize;
     if (matchMedia('(pointer: coarse)').matches) this.touch.classList.add('show');
   }
 
-  touchButtons(): [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement] {
+  touchButtons(): [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement[], HTMLElement] {
     const l = el('button', 'tl', this.touch, '◀');
     const r = el('button', 'tr', this.touch, '▶');
     const j = el('button', 'tj', this.touch, '⤒');
-    const m = el('button', 'tm', this.touch, '✦');
     const p = el('button', 'tp', this.touch, '⤓');
     // the hand: use what is in reach (the dam lever, the mooring post); shown only then
     const u = el('button', 'tu', this.touch, '✋');
     this.useButton = u;
     u.style.display = 'none';
-    // the wand's mode for touch drags (there is no right button): attract or repel
-    const w = el('button', 'tw', this.touch, '🧲');
-    w.title = 'Wand: attract (tap for repel)';
+    // the wand: what dragging a finger on the canvas does. Attract and repel are one control in two
+    // halves (opposites); water is a segment of its own
+    const group = el('div', 'wand', this.touch);
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', 'Wand mode');
+    const pair = el('div', 'pair', group);
+    const seg = (parent: HTMLElement, cls: string, icon: string, caption: string, title: string) => {
+      const b = el('button', cls, parent);
+      el('span', 'icon', b, icon);
+      el('span', 'cap', b, caption);
+      b.title = title;
+      b.setAttribute('aria-pressed', 'false');
+      return b;
+    };
+    const attract = seg(pair, 'seg on', '🧲', 'pull', 'Wand: attract water and objects to your finger');
+    attract.setAttribute('aria-pressed', 'true');
+    const repel = seg(pair, 'seg', '💨', 'push', 'Wand: push water and objects away from your finger');
+    const water = seg(group, 'seg water', '💧', 'water', 'Wand: conjure water at your finger while held');
     // the prompt itself is clickable too (desktop: clicking the "E / ✋" prompt does the same as E)
-    return [l, r, j, m, p, u, w, this.prompt];
+    return [l, r, j, p, u, [attract, repel, water], this.prompt];
   }
 
   private dialog: HTMLDivElement | null = null;
@@ -212,6 +252,17 @@ export class Hud {
       change(u.searchParams);
       return u;
     };
+    // the stats overlay (H) for touch devices too: numbers a tester can report
+    const statsLink = () => {
+      const a = el('a', 'action', d, this.statsVisible ? 'Hide stats' : 'Show stats');
+      a.href = '#';
+      a.addEventListener('click', (e) => {
+        e.preventDefault();
+        this.toggleStats();
+        d.remove();
+        this.dialog = null;
+      });
+    };
     const apple = isAppleMobile();
     const forced = isolationForced();
     const offUrl = here((q) => { q.delete('flavour'); q.set('coi', '0'); });
@@ -231,6 +282,7 @@ export class Hud {
       }
       howToTurnOff();
       link('Turn threads off', offUrl);
+      statsLink();
       return;
     }
     el('h3', '', d, 'Threads: OFF');
@@ -263,6 +315,7 @@ export class Hud {
       link('Retry with the threaded build', here((q) => { q.set('flavour', 'deluxe'); q.delete('coi'); }));
       howToTurnOff();
     }
+    statsLink();
   }
 
   /** a context prompt (what E / the hand button does here); '' hides it. Only touches the DOM on change */
@@ -352,8 +405,24 @@ export class Hud {
     }
     const field = g.physics.field;
     const loop = field.sourceCounts[g.level.escherSource];
+    const pf = g.perf, gate = g.gate;
+    const lat = (r: RollingStat) => r.count > 0 ? `${r.mean().toFixed(0)} ms (max ${r.max().toFixed(0)}, n ${r.count})` : '–';
+    const pct = (x: number) => `${(x * 100).toFixed(0)}%`;
+    const guard = gate.broken ? 'off (markers never completed)' : gate.mode === 0 ? 'off' : gate.mode === 1 ? '1 in flight' : 'strict';
+    const ctx = g.sound.engine.ctx;
+    const ms = (x: number | undefined) => x === undefined || !Number.isFinite(x) ? 'n/a' : `${(x * 1000).toFixed(1)} ms`;
+    const audio = ctx ? `audio latency: base ${ms(ctx.baseLatency)} · output ${ms(ctx.outputLatency)} (Bluetooth adds 100–300 ms) · ` +
+      `${g.sound.engine.shared ? 'shared ring' : 'message batches'}` : 'audio: not started';
     this.stats.textContent =
-      `${this.fps.toFixed(0)} fps, ${this.sps.toFixed(0)} steps/s (${g.settings.physicsHz} Hz, cap ${g.settings.fpsCap || 'none'})\n` +
+      `${this.fps.toFixed(0)} fps, ${this.sps.toFixed(0)} steps/s (${g.settings.physicsHz} Hz, cap ${g.settings.fpsCap || 'none'}) · ` +
+      `${pf.diagnosis()}\n` +
+      `latency: input→frame ${lat(pf.inputToFrame)} · touch→frame ${lat(pf.touchToFrame)} · input→GPU done ${lat(gate.latency)}\n` +
+      `CPU per frame: physics ${pf.physicsMs.toFixed(2)} ms + render submit ${pf.renderMs.toFixed(2)} ms (budget ${pf.budgetMs.toFixed(1)} ms; ` +
+      `main thread busy ${pct(pf.load)}, physics ${pct(pf.physicsLoad)})\n` +
+      `GPU: not ready ${pct(pf.gpuNotReady)} · >1 frame behind ${pct(pf.gpuOverloaded)} · skipped ${pct(pf.skippedFrac)} ` +
+      `(guard ${guard}, ${gate.useQuery ? 'query' : 'fence'}) · scale ${g.renderer.dpr}× ` +
+      `(${pf.adaptive ? `auto, base ${pf.baseDpr}×, ${pf.changes} changes` : 'fixed'}) ${g.renderer.width}×${g.renderer.height}\n` +
+      `${audio}\n` +
       `physics step ${g.stepMsAvg.toFixed(2)} ms · gravity loop ${g.gravityMsAvg.toFixed(2)} ms · whole step ${g.particleMsAvg.toFixed(2)} ms\n` +
       `render CPU ${g.frameMs.toFixed(2)} ms · ${this.particleLine()} · waterfall loop ${loop}\n` +
       `${gpu}\n` +

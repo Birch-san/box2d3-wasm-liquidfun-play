@@ -79,6 +79,18 @@ html, body {
   font: 11px/1.45 ui-monospace, 'SF Mono', Menlo, monospace;
   white-space: pre;
 }
+/* phones: the wrapped top bar would cover the stats, and their lines would run off the screen */
+@media (max-width: 760px), (max-height: 540px) {
+  .hud.stats {
+    left: 8px;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 3;
+    font-size: 9.5px;
+    white-space: pre-wrap;
+  }
+}
 .hud.settings {
   right: 10px;
   top: 44px;
@@ -117,25 +129,57 @@ html, body {
 .hud.toast.show {
   display: block;
 }
-.hud.touch {
-  /* finger-sized buttons: about 9 mm on a phone, never so big that the two clusters meet in portrait */
-  --tb: clamp(64px, 21vw, 92px);
+/* Touch controls.
+   Size: fixed CSS pixels, no viewport units. Mobile browsers make a CSS pixel about 1/160 inch (an
+   Android dp, an iOS point), so a fixed size is about the same physical size on every phone: the walk
+   and jump buttons are 64 px (~10 mm), the secondary ones (ground pound, use, the wand's modes) 52 px
+   (~8 mm). Settings -> "Touch button size" picks small (56 / 46) or large (72 / 56).
+   Edges: iOS holds back a touch that starts near a screen edge for a few hundred ms while it decides
+   whether a system gesture is starting: the home indicator's swipe along the bottom edge (in
+   landscape especially) and Safari's back / forward swipe from the left and right edges. A page cannot
+   opt out (native apps use preferredScreenEdgesDeferringSystemGestures), so the buttons keep clear of
+   those zones: at least 40 px from the bottom and 30 px from the sides, more in landscape on phones.
+   (env(safe-area-inset-*) is 0 without viewport-fit=cover, so the margins don't rely on it.)
+   Layout: two rows at most on each side, so a short landscape screen (320 px) keeps its height:
+   left: walk buttons, the wand selector above them; right: ground pound and jump side by side, the
+   use button above jump. At 360 px wide in portrait (large size): 30 + 154 ... 138 + 30 = 352. */
+:root {
+  --tb: 64px;
+  --ts: 52px;
   --tg: 10px;
-  --tm: max(12px, env(safe-area-inset-left));
-  --tmr: max(12px, env(safe-area-inset-right));
-  --tmb: max(14px, env(safe-area-inset-bottom));
+  --tm: max(30px, env(safe-area-inset-left));
+  --tmr: max(30px, env(safe-area-inset-right));
+  --tmb: max(40px, env(safe-area-inset-bottom));
+}
+:root[data-touch-size="small"] {
+  --tb: 56px;
+  --ts: 46px;
+}
+:root[data-touch-size="large"] {
+  --tb: 72px;
+  --ts: 56px;
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  :root {
+    --tm: max(44px, env(safe-area-inset-left));
+    --tmr: max(44px, env(safe-area-inset-right));
+    --tmb: max(48px, env(safe-area-inset-bottom));
+  }
+}
+.hud.touch {
   inset: auto 0 0 0;
-  height: calc(var(--tb) * 3 + 60px);
+  height: calc(var(--tmb) + var(--tb) + var(--tg) + var(--ts) + 20px);
   display: none;
 }
 .hud.touch.show {
   display: block;
 }
-.hud.touch button {
+.hud.touch > button {
   position: absolute;
   bottom: var(--tmb);
   width: var(--tb);
   height: var(--tb);
+  padding: 0;
   font-size: calc(var(--tb) * 0.42);
   border-radius: 50%;
   pointer-events: auto;
@@ -144,24 +188,76 @@ html, body {
 /* left thumb: walk */
 .hud.touch .tl { left: var(--tm); }
 .hud.touch .tr { left: calc(var(--tm) + var(--tb) + var(--tg)); }
-/* right thumb: jump (bottom right) with ground pound above it; magic beside jump, use above magic */
+/* right thumb: jump in the corner, ground pound beside it (secondary), use above jump */
 .hud.touch .tj { right: var(--tmr); }
-.hud.touch .tp { right: var(--tmr); bottom: calc(var(--tmb) + var(--tb) + var(--tg)); }
-.hud.touch .tm { right: calc(var(--tmr) + var(--tb) + var(--tg)); }
-.hud.touch .tu { right: calc(var(--tmr) + var(--tb) + var(--tg)); bottom: calc(var(--tmb) + var(--tb) + var(--tg)); }
-/* the wand mode: smaller, above the ground pound button */
-.hud.touch .tw {
-  right: var(--tmr);
-  bottom: calc(var(--tmb) + 2 * (var(--tb) + var(--tg)));
-  width: calc(var(--tb) * 0.72);
-  height: calc(var(--tb) * 0.72);
-  font-size: calc(var(--tb) * 0.32);
+.hud.touch .tp, .hud.touch .tu {
+  width: var(--ts);
+  height: var(--ts);
+  font-size: calc(var(--ts) * 0.42);
 }
-.hud.touch .tw.repel { background: rgba(120, 200, 255, 0.45); }
+.hud.touch .tp { right: calc(var(--tmr) + var(--tb) + var(--tg)); }
+.hud.touch .tu { right: calc(var(--tmr) + (var(--tb) - var(--ts)) / 2); bottom: calc(var(--tmb) + var(--tb) + var(--tg)); }
+/* the wand selector: one segmented group above the walk buttons; attract and repel are the two halves
+   of one pill (opposites), water a segment of its own; the selected mode is lit */
+.hud.touch .wand {
+  position: absolute;
+  left: var(--tm);
+  bottom: calc(var(--tmb) + var(--tb) + var(--tg));
+  display: flex;
+  gap: 6px;
+  pointer-events: auto;
+}
+.hud.touch .wand .pair {
+  display: flex;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid #ffffff33;
+}
+.hud.touch .wand button {
+  width: var(--ts);
+  height: var(--ts);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  border: none;
+  border-radius: 0;
+  background: #1c1838cc;
+  touch-action: none;
+  color: #efeaff;
+}
+.hud.touch .wand .pair button + button {
+  border-left: 1px solid #ffffff33;
+}
+.hud.touch .wand .seg.water {
+  border: 1px solid #ffffff33;
+  border-radius: 14px;
+}
+.hud.touch .wand .icon {
+  font-size: calc(var(--ts) * 0.4);
+  line-height: 1;
+}
+.hud.touch .wand .cap {
+  font-size: 10px;
+  line-height: 1;
+  opacity: 0.8;
+}
+.hud.touch .wand .seg.on {
+  background: #ffd25acc;
+  color: #1c1430;
+  box-shadow: inset 0 0 0 2px #fff4d8;
+}
+.hud.touch .wand .seg.on .cap {
+  opacity: 1;
+  font-weight: 600;
+}
 .hud.prompt {
   cursor: pointer;
   left: 50%;
-  bottom: calc(clamp(64px, 21vw, 92px) * 2 + 50px);
+  /* above the second row of buttons (the wand selector, the use button) */
+  bottom: calc(var(--tmb) + var(--tb) + var(--tg) + var(--ts) + 10px);
   transform: translateX(-50%);
   padding: 6px 14px;
   border-radius: 14px;
@@ -170,6 +266,15 @@ html, body {
   font-size: 14px;
   pointer-events: auto;
   white-space: nowrap;
+}
+/* short landscape: the top bar wraps down the right side, so the prompt goes to the free space at the
+   bottom between the two clusters */
+@media (orientation: landscape) and (max-height: 540px) {
+  .hud.prompt {
+    bottom: calc(var(--tmb) + 6px);
+    font-size: 12px;
+    padding: 6px 10px;
+  }
 }
 #loading {
   position: fixed;

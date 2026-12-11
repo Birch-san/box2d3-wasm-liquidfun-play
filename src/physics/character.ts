@@ -57,6 +57,14 @@ export class Witch {
   launchSpeed = 18;
   poundSpeed = 18;
   minGroundDot = 0.65;
+  /**
+   * Skid (turning round at speed on the ground): pressing against her motion faster than skidStart
+   * brakes at skidBrake in a skid pose, still facing the old way; below skidEnd she turns (one frame)
+   * and walks on. Slower than skidStart, or in the air, she turns at once.
+   */
+  skidStart = 3.2;
+  skidEnd = 0.6;
+  skidBrake = 70;
 
   // state (read by the renderer, HUD and camera)
   x = 0;
@@ -91,6 +99,9 @@ export class Witch {
   readonly launchDir = new Float64Array(2);
   inWater = false;
   facing = 1;
+  /** braking in a skid (see skidStart); `skids` counts them (the sound and the dust watch it) */
+  skidding = false;
+  skids = 0;
   /** velocity along the tangent relative to the ground (for the walk cycle) */
   walkSpeed = 0;
   /** velocity along up */
@@ -384,7 +395,19 @@ export class Witch {
 
     if (this.recover > 0) this.recover -= dt;
     const throttle = this.recover > 0 || this.pounding ? 0 : input.throttle;
-    if (throttle !== 0) this.facing = throttle > 0 ? 1 : -1;
+    // skid: the input is against her motion along the ground, which is still fast: brake facing the
+    // old way; turn (a one-frame snap) once the old motion is nearly gone. In the air she turns at
+    // once (air control is weak, so her facing shows where the input steers, not where she drifts)
+    const against = -relVt * throttle;
+    if (throttle !== 0 && this.onGround && this.walkable && !this.swimming && !this.jumping &&
+      against > (this.skidding ? this.skidEnd : this.skidStart)) {
+      if (!this.skidding) this.skids++;
+      this.skidding = true;
+      this.facing = relVt > 0 ? 1 : -1;
+    } else {
+      this.skidding = false;
+      if (throttle !== 0) this.facing = throttle > 0 ? 1 : -1;
+    }
     const dir = throttle > 0 ? 1 : -1;
 
     // forward probe (only while steering): what is right in front of her, and which way it faces
@@ -513,7 +536,7 @@ export class Witch {
       }
     }
     let dv = newVt - relW;
-    const maxDv = (this.onGround && this.walkable ? this.maxGroundAccel : this.maxAirAccel) * dt;
+    const maxDv = (this.skidding ? this.skidBrake : this.onGround && this.walkable ? this.maxGroundAccel : this.maxAirAccel) * dt;
     if (dv > maxDv) dv = maxDv;
     else if (dv < -maxDv) dv = -maxDv;
     // the direction of dv (the planet tangent unless a stroke follows the sea floor)

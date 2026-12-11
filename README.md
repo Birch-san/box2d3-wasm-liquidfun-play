@@ -137,29 +137,66 @@ planet is analytic buoyancy. The HUD says so too.
 | `S` / `↓` | ground pound in the air (also pulls you back from orbit); dive when swimming |
 | hold left mouse | magic: attract water, sand, jellies and light objects to the cursor |
 | right mouse / shift + left | repel |
-| `F` | conjure a splash of water at the cursor (finite lifetime) |
+| `F` | conjure a splash of water at the cursor (finite lifetime); hold it for a stream |
 | `E` | use what is in reach (a prompt shows it): dam lever, untie the boat at its mooring post · `R` refill the dam |
 | `A`/`D` aboard the boat | sail (jump to get off) |
 | wheel | zoom |
-| `H` | stats (fps, physics ms, particle count, GPU pass timings, JS heap growth) |
+| `H` | stats (fps, what limits it, input latency, CPU per frame, GPU busy, render scale, audio latency, physics ms, particle count, GPU pass timings, JS heap growth); also the *Stats* button, and *Show stats* in the threads dialog |
 | `G` | debug overlay: collision outlines and gravity "up" arrows |
 | `M` | sound on / off (also the 🔊 button in the top bar) |
 | on the trampoline | land on it, hold jump (or press it as you sink in) to bounce higher each time |
 
-Touch devices get on-screen buttons (walk, jump, ground pound, magic, a 🧲/💨 button that switches
-what dragging a finger does between attract and repel, and a ✋ "use" button that appears when something
-is in reach). The "E / ✋ …" prompt that appears near the lever or the mooring post can also be clicked
-or tapped. The top bar has a speaker button (sound on / off), warps to every
+Touch devices get on-screen buttons: walk (◀ ▶) bottom left, jump (⤒) in the bottom right corner with
+ground pound (⤓) beside it, a ✋ "use" button above jump that appears when something is in reach, and
+the **wand selector** above the walk buttons, one segmented control that sets what dragging a finger
+on the canvas does: **pull** (🧲, attract water, sand, jellies and light objects to the finger) and
+**push** (💨, repel them) are the two halves of one pill, being opposites, and **water** (💧) is a
+segment of its own: a splash at the finger, then a stream while the finger is held, 140 particles a
+second into the region under it, stopping while that region's conjured water (an estimate that decays
+with its 10–16 s lifetime) is over 1100 particles, so it cannot flood a system or crowd out its own
+emitters. The selected mode is lit. (Desktop keeps the mouse buttons; `F` held streams water at the
+pointer the same way.) The "E / ✋ …" prompt that appears near the lever or the mooring post can also
+be clicked or tapped.
+
+**Size.** The buttons have fixed sizes in CSS pixels, with no viewport units: mobile browsers make a
+CSS pixel about 1/160 inch (an Android dp, an iOS point), so a fixed size is about the same physical
+size on every phone (CSS `mm` would not be: it is a 96 dpi reference unit). Walk and jump are 64 px
+(~10 mm), ground pound, use and the wand's segments 52 px (~8 mm); *Settings → Touch button size*
+(saved, also `?touchsize=`) picks small (56 / 46 px) or large (72 / 56 px). Each side has at most two
+rows, so a 320 px tall landscape phone keeps most of its height; in short landscape the context prompt
+moves to the free space at the bottom between the clusters (the top bar wraps down the right side
+there). Checked in emulated viewports (portrait and landscape at 360×780, 390×844, 412×915, a 820×1180
+tablet, and 568×320) at all three sizes: nothing overlaps, the edge margins hold.
+
+**Edges.** The buttons keep clear of the screen edges on purpose: **iOS holds back a touch that starts
+near an edge** for a few hundred milliseconds while it decides whether a system gesture is starting
+(the home indicator's swipe along the bottom edge, in landscape especially, and Safari's back / forward
+swipe from the left and right edges). A web page cannot opt out (native apps can, with
+`preferredScreenEdgesDeferringSystemGestures`), so a button hugging the bottom corner feels ~0.5 s
+late. They sit at least 40 px from the bottom (48 px in landscape on phones) and 30 px from the sides
+(44 px in landscape). (`env(safe-area-inset-*)` is 0 here, because the viewport is not
+`viewport-fit=cover`, so the margins do not rely on it.) The buttons act on `pointerdown`, and a jump
+is taken by the very next physics step. The stats overlay (the *Stats* button in the top bar, or
+*Show stats* at the bottom of the dialog the **threads** button opens) shows touch latency on its own
+line (`touch→frame`), so a tester on a phone can report it.
+
+The top bar has a speaker button (sound on / off), warps to every
 area, dam controls, *Re-moor boat* and settings (frame-rate cap, physics rate, particle quality, worker
-threads, build flavour, camera turn speed, character skin, volume; the sound's state, key and tuning
+threads, build flavour, camera turn speed, character skin, resolution (adaptive or fixed), the GPU
+frame-queue guard, volume; the sound's state, key and tuning
 are shown there too).
 
 URL parameters: `fps` (cap, 0 = display rate), `hz` (physics rate), `quality`
 (`low|medium|high|ultra`), `threads` (worker threads, 0 = single threaded), `flavour`
-(`auto|deluxe|compat`), `maxSteps`, `dpr` (device pixel ratio cap), `camTurn` (camera rotation speed
+(`auto|deluxe|compat`), `maxSteps`, `dpr` (a number fixes the device pixel ratio cap and turns the
+adaptive render scale off; `auto` turns it on), `gpuguard` (`1` one frame in flight, the default; `2`
+strict; `0` off), `touchsize` (`small|medium|large`), `camTurn` (camera rotation speed
 multiplier), `skin` (`magical|witch` — the original witch design is kept as an alternate skin),
 `stats=1`, `debug=1`, `coi=0` (no cross-origin isolation: single threaded), `coi=1` (threads even on iPhone/iPad), `nopause=1` (never
 pause the particle systems of regions out of view, for measurements), `mute=1`, `volume` (0..1).
+Debug only: `gpuload=N` (draw the composite pass N more times, blended so a tile-based GPU cannot
+skip them: an artificially slow GPU), `gpusync=fence` (the guard's GPU marker as a fence instead of a
+reusable occlusion query).
 
 ## Build and run
 
@@ -276,6 +313,21 @@ As a last resort, if she has input but has not moved for a second in a state whe
 could lack authority, she is nudged along the surface normal (counted; the regression sweeps expect
 it to stay at zero or near it).
 
+
+**Turning round** works like a classic platformer's skid. Pressing against her motion on the ground
+while she moves faster than 3.2 m/s puts her in a skid: she keeps facing the old way, leans back
+against her motion with her front foot planted ahead and her arms thrown back, her hair, skirt, ribbon
+and cape swing forward, puffs of dust (coloured by the ground; spray in water) kick up from her feet
+and a short scrape plays (its colour from the ground too). The skid brakes at 70 m/s² (walking and
+running use 60), and when her speed the old way drops below 0.6 m/s her facing snaps round in one
+frame and she walks on; slower than 3.2 m/s she turns at once. In the air she turns at once as well:
+air control is weak, so her facing shows where the input steers rather than where she drifts, and a
+skid in the air would read as a delay. The old turn (the sprite squashed through zero width over
+~0.2 s, Paper Mario style) is gone. Measured (`node tools/checks/run.mjs <url> turn`, flat ground,
+from full speed, 6.5 m/s): the skid pose shows for 100 ms (6 frames), her facing turns at 117 ms, she
+reaches walking speed (3 m/s) the new way at 150 ms (167 ms before) and 90% of full speed at 200 ms
+(217 ms before); from a slow walk (1.5 m/s) she turns in the first step and walks at 67 ms. Both skins
+share the rig, so both have the pose.
 ## Trampoline
 
 The bed is a row of 12 kinematic segments over a pit (the pit is in the collision outline; the
@@ -413,7 +465,9 @@ rendered through the worklet in an `OfflineAudioContext` and its peak measured),
 accumulator of `requestAnimationFrame` timestamps; the render cap (default 60 fps) schedules by
 target time, so a 120 Hz display renders every other callback without drift. Accumulated time
 within 12% of a whole number of steps is snapped (no 0-step/2-step jitter); catch-up is clamped to
-`maxSteps` per frame and the rest is dropped; hidden tabs pause. Particles are not interpolated
+`maxSteps` per frame, and also stops once a frame's steps have taken two frame budgets, and the rest is
+dropped; hidden tabs pause. When the display runs at (or below) the cap, every callback renders (the
+schedule used to drop a frame now and then on a display slightly faster than 60 Hz). Particles are not interpolated
 (their indices are re-sorted every step); the latest state is rendered. Gravity and all forces are
 applied before every step. Simulated with synthetic timestamps: 60 Hz display → 1 step every frame;
 120 Hz with a 60 cap → 60 renders/s, 1 step each; 144 Hz with a 60 cap → 60 renders/s alternating
@@ -511,7 +565,8 @@ separable blur; then a composite: surface threshold, normals from the thickness 
 of the scene with slight dispersion, Beer–Lambert absorption from the particle colour, caustics,
 Fresnel rim and a sun glint fixed in the world, foam/spray from speed and particle weight, jellies
 with subsurface glow and a thick rim, vignette; then additive mist and sparkles. Character art is
-vector-drawn with Canvas2D into an atlas at load time. DPR is capped (default 2).
+vector-drawn with Canvas2D into an atlas at load time. DPR is capped (default 2), and lowered while
+the GPU cannot keep up (*Input latency and frame pacing*).
 
 Foam, mud and gum are "opaque matter": the splat flags them into the foam target's spare blue channel, and
 where they make up enough of a pixel's particles the composite shades them opaque instead of as
@@ -521,6 +576,132 @@ a world-anchored froth of small bubbles (two cell layers) with thin-film rims an
 darker where thick, a wet specular sheen. Gum (told apart by its saturated colour): glossy candy with
 a soft inner glow. Soap bubbles are sprites with a thin-film rim, gum strands thin quads over the
 fluid pass. No extra render targets or passes.
+
+## Input latency and frame pacing
+
+A playtester reported about 0.5 s of delay on every press. What can add delay, and what the game does
+about each:
+
+- **Touch buttons near the screen edges (iOS).** iOS defers touches that start near an edge while it
+  checks for a system gesture; the buttons now keep clear of those zones (see *Controls*). This is the
+  most likely cause of a delay "when pressing" on an iPhone at a normal frame rate. Not verified on a
+  device.
+- **The browser queueing frames for a slow GPU.** When the GPU cannot keep up, Chromium lets the page
+  run several frames ahead of it, and every queued frame adds a whole slow frame to the latency. With
+  the composite pass made artificially heavy (`?gpuload=400`, 2544×1432, Apple M3 Pro / Metal) the game
+  ran at 17.3 fps and an input took **314 ms** to reach a finished frame on the GPU (Event Timing,
+  the browser's own input-to-next-paint: 258 ms). The **GPU frame-queue guard** (`src/render/gpuGate.ts`)
+  puts a GPU progress marker after each frame (a reusable occlusion query around the last passes; a
+  fence, `?gpusync=fence`, works the same but is a new object every frame, ~17 B of garbage); at the
+  next animation frame it polls the
+  markers (WebGL cannot block on them, and their status only changes between tasks) and, if the GPU is
+  still more than one frame behind, skips rendering for that callback while the physics steps and input
+  still run. Same load, same 17.2 fps: **145 ms** (Event Timing 28 ms). The strict variant
+  (`?gpuguard=2`, nothing in flight) gets 101 ms but only 14.8 fps, because the CPU and the GPU no longer
+  overlap, so one frame in flight is the default. Skipped renders do not advance the fps cap's schedule
+  (the next callback renders), a marker that never completes is given up after 1 s, and a hidden tab
+  simply finds its markers done. While the main thread is the bottleneck the guard stands aside: its
+  markers' status updates arrive late then (they need a gap between tasks), and waiting for them only
+  dropped frames (8.1 → 6.3 fps in one CPU-bound test before this was added). Chromium also reports
+  markers late for a few frames around **touch events** (finger taps made 24–28% of the checks see more
+  than one frame in flight at a steady 60 fps on a fast GPU, with fences and with queries alike; mouse
+  clicks and keys did not), which made the guard skip frames and, with it off, the adaptive scale step
+  down to 0.6× for nothing; so for 200 ms after any touch event the guard neither waits nor counts
+  (the browser's default queueing for that moment). After that fix taps showed 0% skipped at 60 fps.
+- **Too many pixels.** The **adaptive render scale** (`src/perf.ts`, on by default; Settings →
+  *Resolution*, `?dpr=<n>` to fix it, `?dpr=auto`) steps the device pixel ratio down a ladder
+  (3, 2.5, 2, 1.5, 1.25, 1, 0.75, 0.6, 0.5) while the frame rate is GPU-bound, and back up after a stretch
+  with headroom; a toast says when it changes. Every 0.5 s a window of the loop's counters is
+  diagnosed: *GPU-bound* when the guard skipped more than 15% of the due frames or more than one frame
+  was in flight that often; *CPU-bound* when the physics steps fill more than 70% of the main thread's
+  time (or the loop's work more than 85%): then the resolution is left alone; *slow (cause unclear)*
+  when frames are fewer than the display's refresh with neither (a browser throttling animation frames,
+  e.g. iOS Low Power Mode, which no setting fixes). Steps down need a smoothed GPU-bound score over
+  ~2 s (two rungs at once below half the frame rate) and 2.5 s since the last change; a step up needs
+  5 s of headroom (no skips, rarely a frame unfinished by the next callback), and a step up that is
+  undone within 15 s doubles that wait (up to 2 min), so it does not oscillate. With the same heavy load
+  it went 2 → 1.25 → 1 within ~5 s and then held 59–60 fps with input to GPU done at **35 ms**. With
+  the load removed it stepped back up one rung every 10 s (the wait had doubled after one failed step
+  up) to 2×, and down again when the load came back.
+- **A CPU too slow for real time.** Catch-up steps are clamped to `maxSteps` and now also stop once a
+  frame's steps have taken two frames of the cap (or of 60 Hz): such a device gets more, shorter frames.
+  Compat build, 4× CPU throttle, the dam: 12.6 → 19.5 fps and Event Timing 124 → 80 ms (max 304 →
+  104 ms), but the simulation runs at 0.47× real time instead of 0.63× (`FrameLoop.catchUpFrames`
+  trades the two). The accumulator never carries a backlog: it was already dropped, so the simulation
+  does not fall behind real time in a way that would delay input.
+- **The fps cap.** On a display at (or a little faster than) the cap, the target-time schedule could
+  drop a frame now and then (a 60.5 Hz display lost one every ~28 frames); now every callback renders
+  when the display runs at or below the cap.
+- **Input consumed late.** Key and button presses set flags that the very next fixed step consumes
+  (a jump is applied in that step if she is on the ground; a press in the air is dropped, there is no
+  jump buffer). The magic's cursor position was computed after the steps, so the attractor lagged a
+  frame behind the pointer; it is now updated before every step.
+- **Sound.** The context uses `latencyHint: 'interactive'`. Without cross-origin isolation (iPhone,
+  iPad, `?coi=0`) events go to the worklet in batches at most every 40 ms; that limit used to be a
+  delay (a lone jump sound waited for 40 ms of frames, and went out a frame after it was made, up to
+  ~0.1 s at low frame rates); now a batch goes out at the end of the frame that made it unless one went
+  less than 40 ms ago. The stats show `AudioContext.baseLatency` and `outputLatency` (Bluetooth
+  headphones add 100–300 ms that no page can remove).
+- `pageZoom.ts` (unchanged): its `touchend` handler cancels a second `touchend` within 400 ms of the
+  previous one, to stop Safari's double-tap zoom. That delays nothing, and the game's buttons and the
+  canvas act on `pointerdown`/`pointerup`, which come before it and are not affected; but it cancels
+  the synthesized `click` of a top-bar button tapped within 400 ms of any earlier touch ending (e.g.
+  right after letting go of a walk button), so such a tap is dropped (not delayed).
+
+**Stats** (`H`, the *Stats* button, or *Show stats* in the threads dialog on a phone): fps and the
+diagnosis; latency as rolling mean and max of the last 64 inputs: input → the first rendered frame that
+includes it (submitted), touch → frame (finger presses only), input → that frame's GPU work seen done
+(observed at the next poll, so it includes up to one frame of polling delay); CPU per frame (physics
+per loop tick, render submission per frame, main-thread busy fractions); GPU not ready / more than one
+frame behind / skipped percentages, the guard mode and marker, the render scale (auto or fixed) and the
+canvas size; the audio latencies; and, as before, the build flavour and threads.
+
+Measured with `node tools/checks/latency.mjs <url> [--area=] [--cpu=N] [--gpu=swiftshader] [--scale=2]`
+(headless Edge, Apple M3 Pro; key presses through the DevTools protocol; the game's numbers plus the
+Event Timing API as a cross-check):
+
+| case | fps | steps/s | input → frame | input → GPU done | Event Timing |
+|---|---|---|---|---|---|
+| normal, 2× DPR, guard off | 60 | 60 | 16 ms | 25 ms | 26 ms |
+| normal, 2× DPR, defaults | 60 | 60 | 16 ms | 25 ms | 19 ms |
+| original code, same | 60 | 60 | – | – | 23 ms |
+| slow GPU (`gpuload=400`), guard off, fixed 2× | 17.3 | 51 | 48 ms | **314 ms** | 258 ms |
+| slow GPU, guard 1 in flight, fixed 2× | 17.2 | 60 | 41 ms | 145 ms | 28 ms¹ |
+| slow GPU, guard strict, fixed 2× | 14.8 | 60 | 41 ms | 101 ms | 18 ms¹ |
+| slow GPU, defaults (guard + adaptive → 1×) | 59.0 | 60 | 20 ms | **35 ms** | 18 ms |
+| slow CPU (compat, 4× throttle, dam), original code | 12.6 | 38 | – | – | 124 ms |
+| slow CPU, guard off, fixed 2× (new loop) | 18.3 | 29 | 91 ms | 82 ms² | 80 ms |
+| slow CPU, defaults | 18.9 | 31 | 87 ms | 77 ms² | 77 ms |
+| finger taps on the canvas, defaults | 60 | 60 | 34 ms (touch) | 84 ms | 31 ms |
+
+(Final code, occlusion-query markers; the fence gave the same numbers within a few ms.) With the
+guard off the slow-GPU case also loses simulated time (51 steps/s: the browser throttles the
+animation frames and `maxSteps` caps the catch-up); with the guard the callbacks keep coming at 60 Hz
+and the simulation stays at real time. Synthetic touch events reach the page later than keys in
+headless Chromium (34 ms against 16 ms to the frame), before the game sees them.
+¹ Event Timing measures to the next frame presented after the handler; a frame the guard skipped
+presents nothing new, so with the guard on it under-reports. ² "GPU done" is when the marker was seen
+complete at a later animation frame; on a saturated main thread that observation itself is late. Under SwiftShader (`--gpu=swiftshader`, 2× at
+1600×1000, ~1.7 fps) with the guard off the queue grew past the 8 markers tracked and input → GPU done
+reached ~3 s. The diagnosis was *GPU-bound* in every slow-GPU row and *CPU-bound (physics)* in the
+slow-CPU rows (the render scale stayed at 2×); on the fast machine it was *ok*, the guard skipped no
+frames and the scale stayed put.
+
+**Garbage.** Nothing new allocates per frame: the loop, the guard and the monitor keep their state in
+typed arrays and take no extra clock reads (every `performance.now()` is a new heap number in
+Chromium's sampling heap profiler, ~16 B: the loop's and the monitor's timings reuse the ones the step
+and render already took, and the guard and the monitor use the animation frame's timestamp). The
+first version of this round read the clock four more times per frame and showed up at ~70 B/frame;
+a fence per frame was another 17 B/frame, hence the query marker. Measured as in *No GC* (deluxe,
+game's own bytes per frame): orange 476 (the original code in the same session 368, the difference is
+the meteor shower's random impacts and puffs: 174 against 76 B/frame), seasons planet 332 (288),
+bubble-bath planet 237 (259 in the table above); no allocation site from the new code appears.
+
+**Not verified**: real phones and Safari. WebKit implements WebGL 2 fences and occlusion queries, but
+when it reports them complete, and how deep it lets frames queue, may differ from Chromium; the guard
+then helps less (if markers never report complete, the guard renders after 1 s and turns itself off
+after three such timeouts in a row; the stats then say "guard off (markers never completed)"). The iOS edge-gesture deferral is documented behaviour
+but the new margins were checked only in an emulated phone viewport.
 
 ## Measurements
 
@@ -642,11 +823,19 @@ the particle–body contacts of the step for splash sounds (particles moving fas
     running game is in, so it is not fully deterministic there; possibly a meteor's shove; the
     committed version landed on the orange in its one run).
   - `boat` — mooring rope tension, snapping by each method, untying, a voyage, re-mooring.
+  - `turn` — turning round: from full speed and from a walk, both ways, on several planets; the time
+    to walking speed and full speed the new way, how long the skid pose showed, when her facing turned.
 - `tools/checks/measure.mjs` — per area: `b2World_Step` mean and p95, the field pass, render CPU, fps
   and the running particles (`node tools/checks/measure.mjs <url> [areas]`), or with `--garbage` the
   JS garbage per frame from the sampling heap profiler (collected objects included), split into the
   game's own code, the box2d3-wasm glue and everything, with the top allocation sites. It clicks the
   canvas first, so the sound is running during the measurement.
+
+- `tools/checks/latency.mjs` — input latency and the frame-time diagnosis under load: key presses or
+  finger taps through the DevTools protocol, optional CPU throttling, SwiftShader or a device pixel
+  ratio; prints the game's own latency numbers, fps, CPU per frame, the GPU-busy fractions, the
+  diagnosis and the render scale, plus the browser's Event Timing as a cross-check (see *Input latency
+  and frame pacing*).
 
 - `tools/trace-outline.mjs` traces each planet image's alpha outline (PNG decode on `node:zlib`,
   marching squares with a transparent pad, Douglas–Peucker at ≤1% of the radius, a circle fit for
@@ -683,6 +872,7 @@ The bubble-bath and gum planets are the templates:
 src/main.ts            boot: isolation, flavour, assets, game
 src/game.ts            step/render orchestration, springboards, dam, effects
 src/loop.ts            fixed timestep loop
+src/perf.ts            latency stats, frame-time diagnosis, adaptive render scale
 src/camera.ts          camera springs
 src/input.ts, hud.ts   input and DOM HUD
 src/jellies.ts         jelly characters
@@ -699,6 +889,7 @@ src/level/buildWorlds.ts  the ember and seasons planets' terrain, trees, pools, 
 src/level/buildBubble.ts  the bubble-bath planet: tiles, tub, tap, trampoline pit and bed, ducks
 src/level/buildGum.ts     the gum planet: candy terrain, puddles, wafer ledge, gumball machine
 src/physics/*          box2d loader, world/bodies, gravity fields, particles, character, wasm memory access
+src/render/gpuGate.ts  GPU frame-queue guard (progress markers)
 src/render/*           renderer passes, batches, shaders, art atlas, character animation, effects
 tools/, scripts/       outline tracer, vendor copy
 public/                planet images, isolation service worker
