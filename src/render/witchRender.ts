@@ -94,7 +94,11 @@ export class WitchAnimator {
     // the turn is a snap (no mirroring animation): during a skid `facing` is still her old direction
     this.flip = w.facing;
     const skid = w.skidding && w.onGround;
-    this.lean += ((skid ? 0.3 : 0) - this.lean) * (1 - Math.exp(-dt * 30));
+    // The lean is relative to her facing, so it must not outlast the skid: easing it out after the
+    // facing snap mirrored the leftover lean into a forward tip, a visible rock at every turn. In
+    // (two or three frames) is quick; out is instant, with the snap (as in classic platformers: the
+    // skid frame, then straight into the run the other way).
+    this.lean = skid ? this.lean + (0.3 - this.lean) * (1 - Math.exp(-dt * 45)) : 0;
     if (skid && !this.wasSkid) {
       // the brake throws what hangs loose forward at once (a skid lasts only ~0.1 s at full speed)
       this.hair.v = this.hair.v + 14;
