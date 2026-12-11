@@ -97,8 +97,10 @@ export class Renderer {
   readonly atelierRegion = new Float32Array([0, 0, -1]);
   /** the frost peak: opaque matter there is snow */
   readonly peakRegion = new Float32Array([0, 0, -1]);
-  /** profiling aid: bit 1 background, 2 sprites+meshes, 4 sand, 8 ocean, 16 splat, 32 blur, 64 composite, 128 overlays */
+  /** profiling aid: bit 1 background, 2 sprites+meshes, 4 sand, 8 ocean, 16 splat, 32 blur, 64 composite, 128 overlays, 256 the rainbows */
   skip = 0;
+  /** drawn first in the overlay stage, blending on (the rainbows: render/rainbow.ts) */
+  overlayPass: { draw(gl: WebGL2RenderingContext, v: View): void } | null = null;
 
   constructor(readonly canvas: HTMLCanvasElement, private readonly level: Level, private readonly physics: Physics,
     systems: Particles[], images: Record<string, HTMLImageElement>, fluidScale: number, public maxDpr: number) {
@@ -588,6 +590,8 @@ export class Renderer {
     // ------------------------------------------------------------------ 6. overlays
     timers.begin('overlay');
     gl.enable(gl.BLEND);
+    // an extra additive pass over the composite (the rainbows, render/rainbow.ts)
+    if (this.overlayPass && !(this.skip & 256)) this.overlayPass.draw(gl, v);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     sb.begin(this.view, this.timeRef);
     sb.setTexture(this.atlasTexture);

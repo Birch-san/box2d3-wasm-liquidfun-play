@@ -17,6 +17,8 @@ export class Input {
    */
   waterHeld = false;
   poundQueued = false;
+  /** ground pound / dive held (S, down, or the touch button): keeps diving while swimming */
+  poundHeld = false;
   resetQueued = false;
   statsToggle = false;
   debugToggle = false;
@@ -61,7 +63,7 @@ export class Input {
     addEventListener('keydown', (e) => this.key(e, true));
     addEventListener('keyup', (e) => this.key(e, false));
     addEventListener('blur', () => {
-      this.left = this.right = this.jumpHeld = this.attract = this.repel = this.shift = this.waterHeld = false;
+      this.left = this.right = this.jumpHeld = this.attract = this.repel = this.shift = this.waterHeld = this.poundHeld = false;
     });
     canvas.addEventListener('pointermove', (e) => {
       if (e.pointerType === 'touch') return;
@@ -151,6 +153,7 @@ export class Input {
       case 'KeyS':
       case 'ArrowDown':
         if (down && !e.repeat) this.poundQueued = true;
+        this.poundHeld = down;
         e.preventDefault();
         break;
       case 'KeyE':
@@ -198,7 +201,7 @@ export class Input {
     hold(left, (v) => { this.touchLeft = v; });
     hold(right, (v) => { this.touchRight = v; });
     hold(jump, (v) => { if (v) this.jumpQueued = true; this.jumpHeld = v; });
-    hold(pound, (v) => { if (v) this.poundQueued = true; });
+    hold(pound, (v) => { if (v) this.poundQueued = true; this.poundHeld = v; });
     hold(use, (v) => { if (v) this.useQueued = true; });
     // clicking or tapping the context prompt ("E / ✋ untie the boat") does what E does
     prompt.addEventListener('pointerdown', (e) => {

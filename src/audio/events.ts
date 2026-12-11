@@ -70,6 +70,14 @@ export const enum Sfx {
   Twang,
   /** a planet's apparatus reset (refill) */
   Refill,
+  /** the rope bridge creaks (strength: its strain, extra: the joint) */
+  BridgeCreak,
+  /** the gravity train: rushing through the tunnel planet's core (strength: speed / 15) */
+  TrainWhoosh,
+  /** a foam cube lands (strength: impact speed / 10) */
+  CubeThud,
+  /** deep water: a low gulp when she dives below 4 m in the well (strength: depth / 12) */
+  DeepGulp,
   Count,
 }
 

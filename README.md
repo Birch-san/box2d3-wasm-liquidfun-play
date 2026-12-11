@@ -129,6 +129,16 @@ soundtrack synthesised in an AudioWorklet.
   - **The frost peak** 🏔️: a **gravel** scree on a mountain's flank that holds until shoved and then
     avalanches (a rockfall tops it up), and **snow** that falls from clouds, gusts in the mountain wind,
     takes her footprints, slows her a little and packs into snowballs under the pull spell.
+- **The eastern geography** (x 65..122; see *The eastern geography* below): directional and
+  variable gravity. **The tunnel planet** (🚇) has a shaft right through it and a ball of water
+  floating at its core: inside it gravity grows linearly from the centre, a gravity train. **The
+  well planet** (🪣) is an L-shaped block with flat faces, uniform gravity on each, and a flooded tube
+  bent through 90 degrees inside it: dive 11 m down the well, swim into the corridor and float up and
+  out of the far end, in `b2_staticPressureParticle` water beside a plain column that compresses. A
+  long **rope bridge** joins the two, with its own "down" across it; it sways, gives under her and
+  snaps under a few pounds (*Re-tie bridge*). **Soft play** (🧸): a pit of foam cubes under an 8 m
+  climbing frame, in a column of gravity that does not fade and bends jumps off the top into the pit.
+  **Rainbows**: a 42 degree bow opposite the sun wherever there is rain or spray.
 
 The splashy water, paint, honey, sand, foam, mud, gum, jellies and the showcase's ten materials are
 particles; the sea around the beach planet is analytic buoyancy. The HUD says so too.
@@ -158,14 +168,15 @@ particles; the sea around the beach planet is analytic buoyancy. The HUD says so
 | `A`/`D` or `←`/`→` | walk (swim when in water) |
 | `Space` / `W` / `↑` | jump; in water: hop out at the surface, stroke up when under |
 | jump on a springboard | launch to another planet; hold jump to fly for a few seconds |
-| `S` / `↓` | ground pound in the air (also pulls you back from orbit); dive when swimming |
+| `S` / `↓` | ground pound in the air (also pulls you back from orbit); dive when swimming (hold it in the deep well) |
 | hold left mouse | magic: attract water, sand, jellies and light objects to the cursor |
 | right mouse / shift + left | repel |
 | `F` | conjure a splash of water at the cursor (finite lifetime); hold it for a stream |
-| `E` | use what is in reach (a prompt shows it): dam lever, untie the boat at its mooring post, tip the lab's crucible, light or put out its torch, pick an atelier vat's paint colour · `R` refill the dam |
+| `E` | use what is in reach (a prompt shows it): dam lever, untie the boat at its mooring post, tip the lab's crucible, light or put out its torch, pick an atelier vat's paint colour, re-tie the broken rope bridge at either post · `R` refill the dam |
 | cast at the lab's torch | lights it (the water spell puts it out) |
 | water spell on the atelier | sprays the picked paint colour instead of water (a smaller spray) |
 | hold pull on the snow | gathers it; once enough is packed under the cursor it becomes a snowball (pull carries it, push throws it) |
+| in the tunnel planet's water ball | jump: a stroke along the way you are moving (pump it like a swing to get out of either end) |
 | `A`/`D` aboard the boat | sail (jump to get off) |
 | wheel | zoom |
 | `H` | stats (fps, what limits it, input latency, CPU per frame, GPU busy, render scale, audio latency, physics ms, particle count, GPU pass timings, JS heap growth); also the *Stats* button, and *Show stats* in the threads dialog |
@@ -211,7 +222,7 @@ line (`touch→frame`), so a tester on a phone can report it.
 The top bar has a speaker button (sound on / off), the **threads** button, **🧭 Quick travel** (a
 dialog of big buttons, one per planet, with an emoji each; the nearest planet is outlined), the
 context buttons (*Open/close dam* and *Refill dam* only while the dam planet is the nearest planet,
-*Re-moor boat* only while the beach planet is; *Refill lab* on the lab, *🎨 Paint: red/yellow/blue* (the
+*Re-moor boat* only while the beach planet is, *Re-tie bridge* while the tunnel or the well planet is; *Refill lab* on the lab, *🎨 Paint: red/yellow/blue* (the
 colour the water spell sprays) and *Reset toys & paint* on the atelier, *Reset snow & scree* on the frost
 peak), *Reset all*, *Stats* and settings (frame-rate cap, physics rate, particle quality, worker
 threads, build flavour, camera turn speed, character skin, resolution (adaptive or fixed), the GPU
@@ -322,7 +333,9 @@ is zero):
 | wind cone | Kazehiko, Momiji's sneeze | a cone in front of the mouth (falls off with distance and angle) whose velocity follows the planet's curvature; particles take on its velocity, bodies get `b2Shape_ApplyWindFrom`, Mizuha drifts / leans / is carried |
 | sink with swirl | Momiji breathing in | flow towards the mouth plus a swirl, calm right at the mouth |
 | magic attractor | the cursor | attract / repel water, sand, jellies, light bodies, hanging fruit, the boat |
-| galactic pull | far out | a gentle pull back towards the middle of the cosmos |
+| galactic pull | far out | a gentle pull back towards the middle of the cosmos (beyond 135 m) |
+| boxes | well planet | a source made of two rounded boxes, smooth-unioned: flat faces with uniform gravity, turning round the corners |
+| zones | eastern geography | local fields that override the planets' blend inside a region, with a soft edge (`src/physics/zones.ts`): a **strip** across the rope bridge (down relative to the bridge), the **linear** inside of the tunnel planet (a gravity train), a **bend** in the well planet's tube (the gradient of a smooth max of two axes: both arms rise from the elbow), a **column** over soft play (no fade up to 22 m, a lens towards the pit above the tower) |
 
 | foam | bubble-bath planet | a fraction of the gravity and air drag (light, fluffy); under the tub's still-water line it rises instead, so it floats on the bath water |
 | mud | seasons planet | a little more than the gravity, and drag (heavy, sluggish); the wind barely moves it |
@@ -437,10 +450,117 @@ showcase in principle, but the ground ray cast and the pogo joint only see shape
 10–15 m/s moves 0.2 m per step, more than a membrane a few particles thick: she would sink through it
 or never "stand" on it. The kinematic bed is reliable and repeatable.
 
+## The eastern geography: directional and variable gravity
+
+East of the waterfall and the gum planet (x 65..122) four places show gravity that is not just "towards
+the middle of a ball". Their data is `src/level/east.ts`, their construction `src/level/buildEast.ts`,
+their behaviour `src/east.ts` (bridge, gravity train, well, soft play, rainbows) and the fields
+`src/physics/zones.ts`.
+
+![walking the rope bridge between the tunnel planet and the well planet](docs/screenshots/east-bridge-walk.jpg)
+
+![the bridge snapped under a ground pound](docs/screenshots/east-bridge-snapped.jpg)
+
+![falling down the tunnel planet's shaft towards the water ball at its core](docs/screenshots/east-gravity-train-fall.jpg)
+
+![through the core: spray and a rainbow](docs/screenshots/east-gravity-train-core.jpg)
+
+![diving the well, with the depth and density readout](docs/screenshots/east-well-dive.jpg)
+
+![out of the corridor's end face: gravity has turned through 90 degrees](docs/screenshots/east-well-corridor-out.jpg)
+
+![walking up the well planet's 17 m wall](docs/screenshots/east-well-wall-walk.jpg)
+
+![off the soft-play tower into the pit of foam cubes](docs/screenshots/east-softplay-jump.jpg)
+
+![in the pit](docs/screenshots/east-softplay-pit.jpg)
+
+![a rainbow in the rain on the seasons planet](docs/screenshots/rainbow-seasons-rain.jpg)
+
+- **The rope bridge** between the tunnel planet and the well planet: 28 planks on revolute joints,
+  17 m from post to post, with rope handrails (drawn through points above the planks, so they sway with
+  the deck, and suspender cords to every other plank). The bridge has its own field: a strip along the
+  chord in which gravity is uniform and perpendicular to it ("down" relative to the bridge, like the
+  tomato stalk's line field, but one-sided), fading into each planet's field over the last 2.6 m at
+  both ends and at the strip's edges. The planks sag in it (a catenary), sway, give under her weight
+  (the pogo joint pushes on the plank she stands on) and bounce when she ground pounds. Every step the
+  joints' constraint forces are read without garbage (`b2Joint_GetConstraintForceInto`, as the boat's
+  mooring rope) and averaged over 0.12 s; what exceeds the working load (320 N: standing 120–220,
+  walking 200–250, jumping 290–330, a pound 380–560) accumulates as fatigue, which recovers slowly. A
+  few pounds in quick succession (two to four in the checks) snap it under her: both halves dangle from their posts and she drops
+  into the valley, where the two planets' fields take her. **Re-tie bridge** in the top bar (while the
+  tunnel or the well planet is the nearest) or E at either post puts it back.
+- **The tunnel planet** (🚇, a springboard from the gum planet, and from soft play): a uniform planet
+  with a shaft right through it and a chamber at the core. Inside the idealised ball gravity points at
+  the centre and grows linearly with the radius (`g = -g0 (p - c) / R`, continuous with the surface
+  field), so anything in the shaft oscillates through the core like a mass on a spring: a gravity
+  train, 2 pi sqrt(R / g) = 5.2 s round trip for her (5.8 s for the water), the same from any depth. The shaft's water has
+  collected at the core as a floating ball (gravity points at it from every side), and she falls into
+  it, through it and out of the far side. Without losses a fall from rest at one rim would just reach
+  the other rim, so: **jump in** (or dive off the rim) and she comes out of the far side ~2.5 m above
+  the rim and steers aside to land; **step in** and the water takes enough of her speed (its splash, and
+  a light vertical water drag on her in the core) that she falls short and settles in the ball after a
+  few passes. In the ball, **jump** strokes along the way she is moving (from rest: towards the side she
+  came from), like pumping a swing: a few strokes take her out of either end (the escape sweep: out in
+  3–13 s from anywhere in the shaft). The core's water is light (density 0.08: she plows through it
+  rather than stopping dead), water splashed out onto the surface soaks away (a lifetime) and the core
+  refills to its starting count. Rushing through the core makes a whoosh, and its spray a rainbow.
+- **The well planet** (🪣, over the bridge): an L-shaped block, its field the smooth union of two
+  rounded boxes (`GravityField` source kind "boxes"): every face is flat with uniform gravity
+  (directional gravity), it rotates round the rounded corners and across the inside corner's fillet, so
+  she walks all the way round it (up a 17 m wall, along the underside). Inside, a tube 1.7 m wide runs
+  from the top of the tall arm down 13 m, round an elbow and along the long arm to its end face. The
+  tube's field is the gradient of `phi = smax(d1, d2)`, the smooth maximum of the distances up each arm
+  from the corner: down the well gravity points along the well, in the corridor it points back along
+  the corridor, so **both arms rise from the elbow**: dive down the well, swim sideways into the
+  corridor (the camera turns through 90 degrees) and float up and out of the end face. Because the
+  field is a gradient the water in the bent tube is at rest at one level in both arms (a closed U-tube):
+  measured 11.4–11.6 m up the well and 11.5–11.8 m up the corridor (the highest particle of each). The tube's water has
+  `b2_staticPressureParticle` (static pressure strength 1.0 in this system): beside the well, a narrow
+  plain column (no flag, too narrow for her) was filled to the same height and settles 5–6 m lower;
+  the mean particle weight (LiquidFun's density) near the bottom is 1.8–1.9 in the tube against
+  2.7–3.0 in the plain column. Near the well the HUD shows both levels and densities and her depth.
+  Swimming at depth: the controller's swim mode; holding down keeps the dive going (it is renewed while
+  held), deep in the narrow tube she is kept buoyant and jump strokes her up (her swimming probe sees the
+  walls there and would read "near the surface"), at the surface she clambers out by holding a direction.
+  The water is light (density 0.35) so a dive is not pushed back by the deep column. No air meter.
+- **The soft-play planet** (🧸, a springboard from the ember planet, and from the tunnel planet): a pit
+  of 64 foam cubes (light dynamic boxes) under a padded climbing frame of four platforms 2, 4, 6 and
+  8.2 m up, with a diving board over the pit and a padded backstop at the pit's far side. Her ground
+  probe passes through the cubes (their own collision category), so she sinks into the heap to the
+  pit's floor, pushing them aside; falling in, the cubes and a little extra drag take her speed. Cubes
+  thud when they land, scatter from a ground pound, and a tidy-up charm draws strays back along the
+  ground into the pit. **The high-jump problem**: 8 m up an ordinary planet's field is fading, and a
+  jump from there would drift off. The tower and the pit stand in a **column** of gravity (a zone: a
+  sector of the planet, here 2.1 rad wide) that keeps full strength up to 22 m above the ground, and
+  above the board's height it also leans towards the column's axis over the pit (a lens, 1.8 m/s^2 per
+  metre off the axis): a jump off the top comes down in the pit; running off the end of the board
+  carries her about a radian round this small planet and the backstop catches her. A veil of slowly
+  falling motes shows the column. There is no launch point on the tower.
+- **Rainbows** (`src/render/rainbow.ts`): a physically motivated bow, a soft additive band over the
+  composite. The view is a camera looking at the world plane from the distance a 55 degree field of view
+  gives; the sun is fixed in the world (the water glint's direction) and stands behind the viewer, 32
+  degrees off the view axis. Each pixel's view ray is compared with the antisolar direction: the
+  primary bow is violet at 40.6 degrees to red at 42.4 (red outside, its outer edge sharpest), the
+  secondary red at 50.4 to violet at 53.6 (reversed, 40% as bright), the sky inside the primary is a
+  little brighter and the band between them is not (Alexander's dark band). The bow is a cone of
+  directions, so it moves with the viewer. It shows only where there are drops: spray volumes set
+  every frame, with intensities from the rain or spray density: the rain round the seasons planet (the
+  rain particles counted every 0.4 s; only on its sunlit side: the planet's shadow is tested along the
+  sun's direction), the waterfall's mist, the gravity train's spray (fast water out of the core ball),
+  and her last splash.
+
+**Checks** (`tools/checks/`): `traps` also tests the insides (the shaft at 27 spots and the chamber's
+edge, the well and the corridor at six depths, the elbow, the pit across its width, the board): the
+usual input-but-no-movement test, and an escape with the moves the place is designed for (pump,
+stroke and clamber, walk or jump out) within 25 s. `jumps` also jumps from the diving board (steered
+all the way, and running jumps that let go at take-off) and from along the bridge. `pads` includes the
+new routes. `shot.mjs` takes the screenshots.
+
 ## Regions and pausing
 
 Each region has its own particle system (the orange and the tomato share the hub's): hub, waterfall,
-beach, dam, ember, seasons, bubble bath, gum, lab (two systems: `lab` and `mercury`), atelier, frost peak. Particles of one system only interact with each other (and with every
+beach, dam, ember, seasons, bubble bath, gum, lab (two systems: `lab` and `mercury`), atelier, frost peak, tunnel planet, well planet, soft play (only conjured water). Particles of one system only interact with each other (and with every
 body). A system whose region is far outside the camera's view for half a second is paused
 (`b2ParticleSystem_SetPaused`), and its field pass, contact hooks, uploads and draws are skipped; it
 resumes as soon as the region comes near the view. Lifetimes keep ageing while a system is paused, so
@@ -506,7 +626,7 @@ limits per sound kind keep busy moments (rain, splashes, the waterfall's plunge 
 
 **Music.** Every planet has a key: the hub C major (ionian), the waterfall D dorian, the beach G
 mixolydian, the dam A aeolian, the ember planet E phrygian, the seasons F lydian, the bubble bath
-B♭ major, the gum planet D major, the lab E dorian, the atelier F major, the frost peak A lydian. Event sounds take their pitches from it: successive jumps and pumped trampoline bounces climb
+B♭ major, the gum planet D major, the lab E dorian, the atelier F major, the frost peak A lydian, the tunnel planet A mixolydian, the well planet B minor, soft play E major. Event sounds take their pitches from it: successive jumps and pumped trampoline bounces climb
 the tonic arpeggio (1, 3, 5, 8, ...), a landing after a run of hops resolves to the tonic, raindrops
 and drips are soft plucks on the pentatonic degrees (no semitone clashes), the springboard glides up
 an octave and a fifth (3:1), the rope snaps on the dominant, the untie falls a fifth to the tonic, a
@@ -659,6 +779,17 @@ second and cost ~0.13 KB per frame; run every frame it is optimised and costs no
 first stored as a small integer and later as a fraction changes its representation, which
 deoptimises the code using it (Mizuha's mud / foam / gum fields made her controller cost ~0.6 KB per
 frame on the gum planet until they were initialised as fractions).
+
+**The eastern geography** (this round, deluxe, game / everything in bytes per frame, same method):
+orange 499 / 718 and seasons planet 352 / 766 (before the round, in the same session: 497 / 742 and
+366 / 760), tunnel planet 309 / 496, well planet 451 / 661, soft play 264 / 457. Two things found:
+the well's and the core's particle scans first ran every 0.25–0.5 s over every particle and stayed
+in V8's baseline tiers (~0.2 KB/frame at the well); they now scan a slice every step (a whole pass
+every 8–15 steps). And `Hud.nearestPlanet` (every frame) destructured and used `Math.hypot`, so its
+garbage grew with the number of planets (48 → 67 B/frame with twelve); rewritten, it is gone from the
+profile. Double fields of the new classes start as fractions (see above), the box-union source reads
+its position from the field's register, and the handrails and the cube loop pass their doubles in
+registers.
 
 **Threads**: the `deluxe` build runs Box2D (and the particle solver) on a `TaskSystem`; the default
 worker count is `min(4, hardwareConcurrency / 2)` (see *Measurements*), switchable in Settings or with
@@ -841,6 +972,9 @@ on the lab / atelier / peak. The field pass's material tables (three lookups per
 galactic fade) cost a little everywhere: in the same session the original code measured 1.02 ms at
 the orange and 0.75 ms on the seasons planet, this round 1.26 and 0.87 ms (the step itself within the
 noise: 4.0 / 4.8 ms before, 4.8 / 4.2 ms after). The wasm heap never grew.
+| tunnel planet (its core ball, and the well planet's water in view) | 7.0k | 1.8 ms (2.0) | 4.8 ms (5.0) |
+| well planet (~4.9k in the tube, ~0.9k in the plain column) | 5.7k | 1.5 ms (1.7) | 4.6 ms (5.6) |
+| soft play (64 cubes; the tunnel planet's ball in view) | 1.3k | 0.4 ms (0.4) | 0.4 ms (0.5) |
 
 Every row ran at 60 fps except compat with everything running (24.4k particles, 2.4k more than last
 round): its step plus the field pass no longer fit in a 60 Hz frame and it fell to 19 fps
@@ -850,6 +984,12 @@ adhesion apply are serial (and the systems are small), and the bubble bath is ~1
 gravity/field pass (JS, all running systems) took 0.3–1.4 ms per step (1.7–1.8 ms with everything
 running), the render CPU 0.13–0.38 ms per frame (most on the bubble planet: the soap bubbles), and
 the wasm heap never grew after the startup reservation.
+
+The eastern rows were measured in a later round (same machine and settings, with another workload
+running on it: back to back, the round before them measured the orange at 4.1 ms (4.5) and the
+seasons planet at 4.4 ms (4.7), and with them 3.8–4.8 ms and 4.4–5.2 ms, i.e. within the noise). Their
+field pass is 0.5–0.6 ms per step; on the other planets the zones cost nothing measurable (a bounding
+box test inline: the orange's field pass 1.0 ms before and after).
 
 Older measurements of the original scene (one particle system, ~19.3k particles):
 
@@ -900,6 +1040,24 @@ lot more CPU, hence the default. With the loop paused (or the tab hidden) the wh
   between particles of different groups, so loose gas particles would not feel it.
 - Buoyancy uses `b2Shape_ApplyBuoyancyWithGravity` with the local field (the world gravity stays
   zero; `b2Shape_ApplyBuoyancy` would use the world gravity).
+- The gravity train: leaving the far rim she rises straight up out of the hole, so she has to steer
+  aside to land (left alone she falls back in and rides again, losing a little each pass until she
+  rests in the ball). Passing the core turns "down" round, so the camera turns half a turn (at its
+  usual maximum speed). The core's water is very light (density 0.08) so that she passes through it;
+  heavier water stopped her dead in the ball.
+- The well: even with static pressure (strength 1.0) the deep water settles ~1.5 m (about 11%) below
+  where it was filled; the plain column settles 5-6 m (about 45%). The well's water is light (0.35)
+  so a dive is not pushed back up by the deep column; the swimming probe sees the tube's walls, so
+  the well keeps her buoyant itself below 0.9 m. The L's atmosphere glow is a circle.
+- The rope bridge's handrails are drawn, not simulated. It breaks where she is (the tension along a
+  rope is nearly the same everywhere), not at its weakest link. A pound from a normal jump is what
+  tires it; nothing on the bridge is high enough to snap it in one.
+- Soft play: she never stands on the cubes (her ground probe passes through them): landing on the
+  heap she sinks to the pit's floor. Cubes a pound throws far away slide back along the ground (a
+  tidy-up charm), which looks a little magical. Running off the diving board's end without jumping
+  carries her past the pit's middle into the padded backstop.
+- Rainbows: the sun is fixed in the world; only the seasons planet's rain has a shadow test (no bow
+  on its night side); the spray volumes are circles, not the drops' real shapes.
 
 ## box2d3-wasm features used
 
@@ -923,6 +1081,11 @@ see-saw), `b2Joint_GetConstraintForceInto` (the mooring rope's tension), `b2Dest
 `b2Shape_ApplyWindFrom`, `b2World_CastRayClosestFrom`, `BodyStateBuffer`, `b2World_EnableProfiling`,
 the threaded `TaskSystem`, kinematic bodies driven by velocity every step (the trampoline's bed) and
 the particle–body contacts of the step for splash sounds (particles moving fast into a body).
+The eastern geography adds `b2_staticPressureParticle` (with `staticPressureStrength` per system, and
+the particle weights read in place for the density readout), systems of light water (`density` 0.08
+and 0.35), a 28-plank bridge of revolute joints whose constraint forces are read every step, 64
+light boxes with their own collision category that the character's ray cast filters out
+(`b2QueryFilter.maskBits`), and `SetParticleLifetime` on water splashed out of the shaft and the tube.
 
 ## Tools
 
@@ -965,9 +1128,27 @@ the particle–body contacts of the step for splash sounds (particles moving fas
     running game is in, so it is not fully deterministic there; possibly a meteor's shove; the
     committed version landed on the orange in its one run). Materials round: all 20 routes land,
     the six new ones included (seasons ↔ lab ↔ atelier ↔ frost peak).
+    committed version landed on the orange in its one run).
+  - The eastern geography (this round): `traps` also tests the insides of the tunnel planet, the well
+    planet and soft play (see *The eastern geography*): 0 traps in 1767 tests on all twelve planets
+    and the 77 inside spots, every escape out within 8.8 s (the last-resort unstick fired twice in
+    the whole sweep). `jumps` on the new planets: none left them (running jumps across the rope bridge
+    are counted as crossings: 6 from the tunnel planet, 5–7 from the well planet); off the diving
+    board 0 of 18 left soft play: every running jump towards the pit that lets go of the direction at
+    take-off came down in it (from the tip, the middle and the back of the board), standing jumps
+    mostly come back down on the board, jumps the other way on the board or the frame, and steering
+    towards the pit all the way can carry her over the backstop onto the ground beyond; along the
+    bridge 0 of 15 left. A final run of the eastern planets alone (after the last changes): 0 traps in
+    549 tests, escapes out in 0.5–11.6 s. In one full
+    sequential sweep one running jump off the waterfall's cliff and one on the ember planet ended on a
+    neighbour (the cliff jump peaks 9–10 m above the ramp, past the waterfall's 8 m field); neither
+    did in isolated runs of those planets, on the new code or the old. `pads`: all 20 routes land.
   - `boat` — mooring rope tension, snapping by each method, untying, a voyage, re-mooring.
   - `turn` — turning round: from full speed and from a walk, both ways, on several planets; the time
     to walking speed and full speed the new way, how long the skid pose showed, when her facing turned.
+- `tools/checks/shot.mjs` — scripted screenshots: `node tools/checks/shot.mjs <url> <out.jpg> -e "<js>"`
+  (pairs repeat; the setup is an async function body with `g`, `w` and `wait(ms)`, the frame loop
+  keeps running). The eastern screenshots in `docs/screenshots/` were taken with it.
 - `tools/checks/measure.mjs` — per area: `b2World_Step` mean and p95, the field pass, render CPU, fps
   and the running particles (`node tools/checks/measure.mjs <url> [areas]`), or with `--garbage` the
   JS garbage per frame from the sampling heap profiler (collected objects included), split into the
@@ -1010,6 +1191,11 @@ The bubble-bath and gum planets are the templates (the materials showcase keeps 
 5. The checks pick the new planet up from `game.level.planets` and `game.level.pads` (and run the
    particle system of the planet's region while they test it: `regionOn` in `tools/checks/lib.js`).
 
+The eastern planets are a template for gravity that is not a ball: a source made of boxes
+(`SourceDef.boxes`), or a zone (`physics.field.zones.add…`) that overrides the blend in a region, and
+for planets whose `surface(theta)` is not a simple radius (shafts and tubes: give the outer surface,
+openings covered, so warps and the checks land on top).
+
 ## Layout
 
 ```
@@ -1027,6 +1213,11 @@ src/gum.ts             gum planet: ledge blobs, jawbreakers, stray gum, strands,
 src/lab.ts             the lab: the gold pour and quench, steam and the cold dome, methane, fire, the torch, mercury
 src/atelier.ts         the atelier: paint vats and spray, rubber bounces and boings, the spring hammock's wires
 src/peak.ts            the frost peak: wind gusts, footprints, snowballs, the scree and its rockfall, snowflakes
+src/east.ts            the eastern geography's behaviour for the game loop (and the rainbows' spray volumes)
+src/bridge.ts          rope bridge: joint forces, fatigue and snapping, re-tie, handrails
+src/bore.ts            tunnel planet: gravity train pump, core water upkeep, spray, whoosh
+src/well.ts            well planet: levels and densities (static pressure vs plain), held dive, deep buoyancy
+src/softplay.ts        soft play: soft landing, cube thuds and tidy-up, pound scatter, the column's motes
 src/audio/             sound: engine (context, unlock, event channel), worklet (the synth), director
                        (game -> notes, beds, placement), music (keys, just intonation, pivots), events
 src/boat.ts            mooring rope tension and snapping, untie, sailing, re-mooring
@@ -1039,8 +1230,11 @@ src/level/labLevel.ts     the materials showcase as data (positions, apparatus, 
 src/level/materialsKit.ts its build helpers (local frames, basins, fills)
 src/level/buildLab.ts, buildAtelier.ts, buildPeak.ts   the three showcase planets
 src/audio/materialSounds.ts  the showcase's sounds
+src/level/east.ts         the eastern geography as data; buildEast.ts builds it (shaft, L, bridge, pit, tower)
 src/physics/*          box2d loader, world/bodies, gravity fields, particles, character, wasm memory access
 src/render/gpuGate.ts  GPU frame-queue guard (progress markers)
+src/render/rainbow.ts  rainbows: the bow round the antisolar point, masked by spray volumes
+src/physics/zones.ts   gravity zones: strip, linear interior, bend, column
 src/render/*           renderer passes, batches, shaders, art atlas, character animation, effects
 tools/, scripts/       outline tracer, vendor copy
 public/                planet images, isolation service worker

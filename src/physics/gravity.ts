@@ -25,11 +25,16 @@ import { clock } from '../math';
 import {
   MAT_DRAG, MAT_FOAM, MAT_GOO, MAT_GRAVITY, MAT_GUM, MAT_JELLY0, MAT_JELLY_COUNT, MAT_LAVA, MAT_MUD, MAT_REST, MAT_SAND, isWaterLike,
 } from './materials';
+import { GravityZones } from './zones';
 
 // layout of one source in the flat array
 const CX = 0, CY = 1, R = 2, AX = 3, AY = 4, BX = 5, BY = 6, CR = 7, SMOOTH = 8, G0 = 9, INNER = 10, OUTER = 11,
   SWIRL = 12, DRAG = 13, OCEAN = 14, SURF_AMP = 15, SURF_ANGLE = 16, SURF_HALF = 17, SURF_PERIOD = 18, REACH2 = 19;
-const STRIDE = 20;
+// a union of two rounded boxes instead of the circle (the L-shaped planet): kind, then per box centre,
+// half extents, rotation (cos, sin), corner radius; the smooth-min radius of the union
+const KIND = 20, BOX0 = 21, BOX_STRIDE = 7, BOX_SMOOTH = 35;
+const KIND_BOXES = 2;
+const STRIDE = 36;
 const MAX_SOURCES = 16;
 
 // wind sources (a tree blowing, or inhaling): mouth x, y, direction x, y, cos of the cone half angle,
@@ -73,6 +78,12 @@ export interface SourceDef {
   surfAngle?: number;
   surfHalf?: number;
   surfPeriod?: number;
+  /**
+   * a union of two rounded boxes (centre, half extents, angle, corner radius), smooth-min'ed with
+   * `smooth`, instead of the circle: flat faces with uniform gravity (the L-shaped planet). `radius`
+   * then only sizes nearest() and the dominance range.
+   */
+  boxes?: { boxes: { cx: number; cy: number; hx: number; hy: number; angle: number; round: number }[]; smooth: number };
 }
 
 export interface Attractor {
@@ -87,6 +98,8 @@ export interface Attractor {
 export class GravityField {
   readonly data = new Float64Array(MAX_SOURCES * STRIDE);
   count = 0;
+  /** local fields that override the blend inside their regions (bridge, gravity train, bend, column) */
+  readonly zones = new GravityZones();
   /** time used by the surf oscillation */
   time = 0;
 
@@ -172,8 +185,78 @@ export class GravityField {
       reach = Math.max(reach, Math.hypot(c.ax - def.x, c.ay - def.y) + c.radius + def.outer + c.smooth,
         Math.hypot(c.bx - def.x, c.by - def.y) + c.radius + def.outer + c.smooth);
     }
+    const bx = def.boxes;
+    d[o + KIND] = bx ? KIND_BOXES : 0;
+    if (bx) {
+      for (let k = 0; k < 2; k++) {
+        const b = bx.boxes[k], q = o + BOX0 + k * BOX_STRIDE;
+        d[q] = b.cx;
+        d[q + 1] = b.cy;
+        d[q + 2] = b.hx;
+        d[q + 3] = b.hy;
+        d[q + 4] = Math.cos(b.angle);
+        d[q + 5] = Math.sin(b.angle);
+        d[q + 6] = b.round;
+        reach = Math.max(reach, Math.hypot(b.cx - def.x, b.cy - def.y) + Math.hypot(b.hx, b.hy) + def.outer + bx.smooth);
+      }
+      d[o + BOX_SMOOTH] = bx.smooth;
+    }
     d[o + REACH2] = reach * reach;
     return this.count++;
+  }
+
+  /** signed distance and outward normal of rounded box q at (at[0], at[1]), into bev (no double arguments) */
+  private readonly bev = new Float64Array(3);
+  private box(q: number): void {
+    const d = this.data, bev = this.bev;
+    const x = this.at[0], y = this.at[1];
+    const c = d[q + 4], s = d[q + 5], rr = d[q + 6];
+    const rx = x - d[q], ry = y - d[q + 1];
+    const lx = c * rx + s * ry, ly = -s * rx + c * ry;
+    const ax = lx < 0 ? -lx : lx, ay = ly < 0 ? -ly : ly;
+    const ex = ax - (d[q + 2] - rr), ey = ay - (d[q + 3] - rr);
+    let nx = 0, ny = 0, h = 0;
+    if (ex > 0 && ey > 0) {
+      const l = Math.sqrt(ex * ex + ey * ey);
+      h = l - rr;
+      nx = ex / l;
+      ny = ey / l;
+    } else if (ex > ey) {
+      h = ex - rr;
+      nx = 1;
+    } else {
+      h = ey - rr;
+      ny = 1;
+    }
+    if (lx < 0) nx = -nx;
+    if (ly < 0) ny = -ny;
+    bev[0] = h;
+    bev[1] = c * nx - s * ny;
+    bev[2] = s * nx + c * ny;
+  }
+
+  /** the boxes' union (evaluate()'s first half for KIND_BOXES): ev[0..2] = normal, height */
+  private evaluateBoxes(o: number): void {
+    const d = this.data, ev = this.ev, bev = this.bev;
+    this.box(o + BOX0);
+    const h1 = bev[0], n1x = bev[1], n1y = bev[2];
+    this.box(o + BOX0 + BOX_STRIDE);
+    const h2 = bev[0], n2x = bev[1], n2y = bev[2];
+    const k = d[o + BOX_SMOOTH];
+    let m = 0.5 + 0.5 * (h2 - h1) / k;
+    m = m < 0 ? 0 : m > 1 ? 1 : m;
+    let nx = n2x * (1 - m) + n1x * m, ny = n2y * (1 - m) + n1y * m;
+    const nl = Math.sqrt(nx * nx + ny * ny);
+    if (nl > 1e-6) {
+      nx /= nl;
+      ny /= nl;
+    } else {
+      nx = n1x;
+      ny = n1y;
+    }
+    ev[0] = nx;
+    ev[1] = ny;
+    ev[2] = h2 * (1 - m) + h1 * m - k * m * (1 - m);
   }
 
   /**
@@ -190,7 +273,12 @@ export class GravityField {
     let h = r - d[o + R];
     let nx = r > 1e-6 ? dx / r : 0, ny = r > 1e-6 ? dy / r : 1;
     const cr = d[o + CR];
-    if (cr > 0) {
+    if (d[o + KIND] === KIND_BOXES) {
+      this.evaluateBoxes(o);
+      nx = ev[0];
+      ny = ev[1];
+      h = ev[2];
+    } else if (cr > 0) {
       const ax = d[o + AX], ay = d[o + AY];
       const ex = d[o + BX] - ax, ey = d[o + BY] - ay;
       let t = ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey);
@@ -264,6 +352,18 @@ export class GravityField {
       const g = GALACTIC_G * t * t * (3 - 2 * t) * (1 - fmax) / r;
       gx -= x * g;
       gy -= y * g;
+    }
+    const zones = this.zones, zb = zones.box;
+    if (zones.count > 0 && x > zb[0] && x < zb[2] && y > zb[1] && y < zb[3]) {
+      const io = zones.io;
+      io[0] = x;
+      io[1] = y;
+      io[2] = gx;
+      io[3] = gy;
+      if (zones.apply()) {
+        gx = io[2];
+        gy = io[3];
+      }
     }
     this.gx = gx;
     this.gy = gy;
@@ -408,6 +508,8 @@ export class GravityField {
     const mMode = mouse.mode, mx = mouse.x, my = mouse.y, mR = mouse.radius, mR2 = mR * mR, mS = mouse.strength;
     const px0 = this.probe[0], py0 = this.probe[1], pr2 = this.probe[2];
     let pc = 0, pvx = 0, pvy = 0, mc = 0, fc = 0, gc = 0;
+    const zones = this.zones, zio = zones.io, nZones = zones.count;
+    const zb0 = zones.box[0], zb1 = zones.box[1], zb2 = zones.box[2], zb3 = zones.box[3];
     const bath = this.bath;
     const bathOn = bath[6] > 0, bcx = bath[0], bcy = bath[1], bLevel2 = bath[2] * bath[2], bCos = bath[3],
       bdx = bath[4], bdy = bath[5];
@@ -523,6 +625,16 @@ export class GravityField {
         const g = GALACTIC_G * t * t * (3 - 2 * t) * (1 - fmax) / r;
         gx -= x * g;
         gy -= y * g;
+      }
+      if (nZones > 0 && x > zb0 && x < zb2 && y > zb1 && y < zb3) {
+        zio[0] = x;
+        zio[1] = y;
+        zio[2] = gx;
+        zio[3] = gy;
+        if (zones.apply()) {
+          gx = zio[2];
+          gy = zio[3];
+        }
       }
 
       if (mat === MAT_FOAM) {
@@ -737,6 +849,7 @@ const REST_DRAG = 40;
 const REST_WEIGHT = 0.4;
 /** the wand's reach on gum (m): it grabs a handful, not the whole puddle */
 const GUM_GRAB = 0.5;
-const GALACTIC_INNER = 80;
-const GALACTIC_OUTER = 100;
+// (beyond the eastern geography at x 65..120: the bridge planets and the soft-play planet)
+const GALACTIC_INNER = 135;
+const GALACTIC_OUTER = 155;
 const GALACTIC_G = 3;

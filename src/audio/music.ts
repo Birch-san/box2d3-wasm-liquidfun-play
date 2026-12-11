@@ -45,6 +45,9 @@ export const PLANET_KEYS: Record<string, Key> = {
   lab: { tonic: 52, mode: 'dorian' }, // E dorian: the alchemist's lab
   atelier: { tonic: 53, mode: 'ionian' }, // F major: the toy atelier
   peak: { tonic: 57, mode: 'lydian' }, // A lydian: the frost peak
+  bore: { tonic: 57, mode: 'mixolydian' }, // A mixolydian: the gravity train (next to D major)
+  ell: { tonic: 59, mode: 'aeolian' }, // B minor: the deep well (D major's relative)
+  softplay: { tonic: 64, mode: 'ionian' }, // E major: soft play (a fifth above the train)
 };
 
 function midiHz(m: number): number {

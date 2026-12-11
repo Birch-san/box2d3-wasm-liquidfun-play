@@ -205,6 +205,13 @@ export const LAUNCH_PADS: { planet: PlanetName; angle: number; to: PlanetName; s
   { planet: 'atelier', angle: -1.46, to: 'lab', speed: 20 },
   { planet: 'atelier', angle: 1.46, to: 'peak', speed: 20 },
   { planet: 'peak', angle: -1.68, to: 'atelier', speed: 20 },
+  // the eastern geography: gum <-> tunnel planet, ember planet <-> soft play, tunnel <-> soft play
+  { planet: 'gum', angle: -0.78, to: 'bore', speed: 20 },
+  { planet: 'bore', angle: 2.55, to: 'gum', speed: 20 },
+  { planet: 'volcano', angle: 0.62, to: 'softplay', speed: 20 },
+  { planet: 'softplay', angle: Math.PI - 0.05, to: 'volcano', speed: 20 },
+  { planet: 'bore', angle: -1.92, to: 'softplay', speed: 16 },
+  { planet: 'softplay', angle: 1.62, to: 'bore' },
 ];
 
 export interface JellyDef {
@@ -217,11 +224,13 @@ export interface JellyDef {
 }
 
 export type PlanetName = 'orange' | 'tomato' | 'escher' | 'ocean' | 'dam' | 'volcano' | 'weather' | 'bubble' | 'gum'
-  | 'lab' | 'atelier' | 'peak';
+  | 'lab' | 'atelier' | 'peak'
+  | 'bore' | 'ell' | 'softplay';
 
 /** particle systems, one per region (the orange and the tomato share one) */
 export type RegionName = 'hub' | 'escher' | 'ocean' | 'dam' | 'volcano' | 'weather' | 'bubble' | 'gum'
-  | 'lab' | 'mercury' | 'atelier' | 'peak';
+  | 'lab' | 'mercury' | 'atelier' | 'peak'
+  | 'bore' | 'ell' | 'softplay';
 
 export const WARPS: { name: PlanetName; label: string; angle: number }[] = [
   { name: 'orange', label: 'Orange', angle: Math.PI / 2 + 0.25 },
@@ -236,4 +245,8 @@ export const WARPS: { name: PlanetName; label: string; angle: number }[] = [
   { name: 'lab', label: 'Lab', angle: 0.45 },
   { name: 'atelier', label: 'Atelier', angle: 0.75 },
   { name: 'peak', label: 'Frost peak', angle: 2.2 },
+  // the eastern geography (east.ts)
+  { name: 'bore', label: 'Tunnel', angle: 0.55 },
+  { name: 'ell', label: 'Deep well', angle: Math.PI / 2 - 0.05 },
+  { name: 'softplay', label: 'Soft play', angle: 0.75 },
 ];

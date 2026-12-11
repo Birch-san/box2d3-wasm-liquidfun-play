@@ -145,6 +145,8 @@ export class Witch {
   /** set by the game every step: the wind velocity at her position (trees blowing / inhaling) */
   windX = 0;
   windY = 0;
+  /** water drag on her motion along up while swimming (1/s); the tunnel planet's core lowers it */
+  swimDragUp = 1.5;
 
   /** the current pogo joint (valid while hasPogo), its fields refreshed from b2CreatePogoJointFrom */
   private readonly pogoId: b2JointId = { index1: 0, world0: 0, generation: 0 };
@@ -634,7 +636,7 @@ export class Witch {
         swimUp = -11;
       }
       // water drag on the vertical motion too
-      swimUp -= relVn * 1.5;
+      swimUp -= relVn * this.swimDragUp;
     } else {
       this.diving = 0;
       this.clamber = 0;

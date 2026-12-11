@@ -16,6 +16,7 @@ import { buildGum, type GumInfo } from './buildGum';
 import { buildLab, type LabInfo } from './buildLab';
 import { buildAtelier, type AtelierInfo } from './buildAtelier';
 import { buildPeak, type PeakInfo } from './buildPeak';
+import { buildEast, type EastInfo } from './buildEast';
 
 export interface PlanetInfo {
   name: PlanetName;
@@ -119,6 +120,8 @@ export interface Level {
   lab: LabInfo;
   atelier: AtelierInfo;
   peak: PeakInfo;
+  /** the eastern geography: tunnel and well planets, the rope bridge, soft play (buildEast.ts) */
+  east: EastInfo;
   staticMesh: MeshBuilder;
   /** drawn after the bodies (front decorations) */
   frontMesh: MeshBuilder;
@@ -967,11 +970,17 @@ export function buildLevel(physics: Physics, systems: Record<RegionName, Particl
   level.lab = buildLab(matCtx);
   level.atelier = buildAtelier(matCtx);
   level.peak = buildPeak(matCtx);
+  const eastInfo = buildEast({
+    physics, systems: { bore: systems.bore, ell: systems.ell, softplay: systems.softplay }, staticMesh, frontMesh, atmospheres,
+    debugOutlines, budget, revolute: (a, b, x, y) => revolute(a, b, x, y),
+  });
+  level.east = eastInfo;
 
   // ----------------------------------------------------------------------------- launch pads
   const planets: Record<PlanetName, PlanetInfo> = {
     orange, tomato, escher, ocean, dam, volcano: volcanoInfo.planet, weather: weatherInfo.planet, bubble: bubbleInfo.planet, gum: gumInfo.planet,
     lab: level.lab.planet, atelier: level.atelier.planet, peak: level.peak.planet,
+    bore: eastInfo.bore.planet, ell: eastInfo.ell.planet, softplay: eastInfo.softplay.planet,
   };
   const pads: LaunchPad[] = [];
   for (const def of LAUNCH_PADS) {

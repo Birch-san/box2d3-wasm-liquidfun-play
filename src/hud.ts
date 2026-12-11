@@ -81,7 +81,10 @@ export class Hud {
     const moor = el('button', 'ctx', bar, 'Re-moor boat');
     moor.title = 'Put the beach boat back at its post, rope and all';
     moor.addEventListener('click', () => game.boat.remoor());
-    this.contextButtons = [[dam, 'dam'], [refill, 'dam'], [moor, 'ocean'], ...this.materialButtons(bar)];
+    const retie = el('button', 'ctx', bar, 'Re-tie bridge');
+    retie.title = 'Put the rope bridge between the tunnel and well planets back together';
+    retie.addEventListener('click', () => game.east.bridge.retie());
+    this.contextButtons = [[dam, 'dam'], [refill, 'dam'], [moor, 'ocean'], [retie, 'bore'], [retie, 'ell'], ...this.materialButtons(bar)];
     for (const [b] of this.contextButtons) b.style.display = 'none';
     const reset = el('button', '', bar, 'Reset all');
     reset.addEventListener('click', () => location.reload());
@@ -273,10 +276,11 @@ export class Hud {
     let bestD = Infinity;
     const x = g.witch.x, y = g.witch.y;
     for (let i = 0; i < this.planetList.length; i++) {
-      const [name, p] = this.planetList[i];
+      // (no destructuring, no Math.hypot: this runs every frame)
+      const e = this.planetList[i], p = e[1];
       const dx = x - p.cx, dy = y - p.cy;
-      const d = Math.sqrt(dx * dx + dy * dy) - p.radius; // (not Math.hypot: it boxes its result here)
-      if (d < bestD) { bestD = d; best = name; }
+      const d = Math.sqrt(dx * dx + dy * dy) - p.radius;
+      if (d < bestD) { bestD = d; best = e[0]; }
     }
     return best;
   }
@@ -285,6 +289,7 @@ export class Hud {
     orange: '🍊', tomato: '🍅', escher: '🏞️', ocean: '🏖️', dam: '🌊',
     volcano: '☄️', weather: '🍁', bubble: '🫧', gum: '🍬',
     lab: '⚗️', atelier: '🎨', peak: '🏔️',
+    bore: '🚇', ell: '🪣', softplay: '🧸',
   };
 
   /** quick travel: every planet as a big button in a closeable dialog */
@@ -477,7 +482,9 @@ export class Hud {
     const near = this.nearestPlanet();
     if (near !== this.nearest) {
       this.nearest = near;
-      for (const [b, planet] of this.contextButtons) b.style.display = planet === near ? '' : 'none';
+      // (a button may belong to several planets: hide all, then show the ones for this planet)
+      for (const [b] of this.contextButtons) b.style.display = 'none';
+      for (const [b, planet] of this.contextButtons) if (planet === near) b.style.display = '';
     }
     const steps = g.physics.stats.steps;
     this.sps = (steps - this.lastSteps) / span;
