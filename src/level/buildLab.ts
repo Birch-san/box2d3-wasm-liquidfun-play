@@ -272,6 +272,9 @@ export function buildLab(ctx: MaterialsContext): LabInfo {
     frontMesh.polygon(pts, hex(0xd8f4ff, 130), 0);
   }
   staticMesh.polygon([fC.at(-hx, 0.12), fC.at(hx, 0.12), fC.at(hx, C.height), fC.at(-hx, C.height)], hex(0x1a2438, 120), 0);
+  // a brass lid with a cork (she lands on it, not in the column)
+  solidBox(ctx, fC, -hx - 0.18, hx + 0.18, C.height, C.height + 0.12, brass, frontMesh, 0);
+  frontMesh.polygon([fC.at(-0.18, C.height + 0.12), fC.at(0.18, C.height + 0.12), fC.at(0.14, C.height + 0.34), fC.at(-0.14, C.height + 0.34)], hex(0xb07a48), 0);
   // graduation marks
   for (let k = 1; k < 10; k++) {
     const a = fC.at(hx - 0.02, 0.12 + k * 0.3), b = fC.at(hx - 0.18 - (k % 2) * 0.08, 0.12 + k * 0.3);
