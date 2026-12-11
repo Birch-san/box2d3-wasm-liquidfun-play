@@ -4,6 +4,7 @@ import { Game } from './game';
 import { loadImage } from './render/gl';
 import { clock } from './math';
 import { blockPageZoom } from './pageZoom';
+import { avoidThreads } from './platform';
 
 // before anything loads: the loading screen must not be zoomable either
 blockPageZoom();
@@ -17,6 +18,13 @@ const say = (s: string) => { status.textContent = s; };
  * game then falls back to the single threaded compat build).
  */
 async function ensureIsolation(): Promise<void> {
+  if (avoidThreads()) {
+    // no isolation (?coi=0, or iPhone/iPad: see platform.ts): remove a service worker left by an earlier visit
+    if ('serviceWorker' in navigator) {
+      void navigator.serviceWorker.getRegistrations().then((regs) => { for (const r of regs) void r.unregister(); }).catch(() => {});
+    }
+    return;
+  }
   if (globalThis.crossOriginIsolated) return;
   const params = new URLSearchParams(location.search);
   if (params.get('coi') === '0' || !('serviceWorker' in navigator) || !isSecureContext) return;

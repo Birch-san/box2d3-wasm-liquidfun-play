@@ -158,7 +158,7 @@ URL parameters: `fps` (cap, 0 = display rate), `hz` (physics rate), `quality`
 (`low|medium|high|ultra`), `threads` (worker threads, 0 = single threaded), `flavour`
 (`auto|deluxe|compat`), `maxSteps`, `dpr` (device pixel ratio cap), `camTurn` (camera rotation speed
 multiplier), `skin` (`magical|witch` — the original witch design is kept as an alternate skin),
-`stats=1`, `debug=1`, `coi=0` (do not register the isolation service worker), `nopause=1` (never
+`stats=1`, `debug=1`, `coi=0` (no cross-origin isolation: single threaded), `coi=1` (threads even on iPhone/iPad), `nopause=1` (never
 pause the particle systems of regions out of view, for measurements), `mute=1`, `volume` (0..1).
 
 ## Build and run
@@ -211,6 +211,17 @@ to be **cross-origin isolated**:
    It needs a secure context (HTTPS or localhost). If service workers are unavailable or the reload
    still is not isolated, the game falls back to the single-threaded `compat` build (the reason is
    shown in Settings). `?coi=0` disables the worker.
+3. **Apache**: `public/.htaccess` (copied into `dist/`) sends the headers, except to iPhone/iPad and
+   to `?coi=0`. It removes them for those even if a parent folder's `.htaccess` sets them.
+
+**iPhone and iPad run single threaded by default.** There, Safari has been seen to get stuck after the
+threaded build ran: every page of the site (even static ones) loaded blank, in normal and private
+tabs, until Safari was force-quit. So on iOS the game picks the `compat` build, registers no service
+worker (and removes one left by an earlier visit), and `.htaccess` sends no isolation headers.
+`?coi=1` opts back in at the player's own risk: the server (also for requests whose Referer carries
+`?coi=1`, so the worker scripts are isolated too), the service worker and the game all honour it.
+The **threads** button in the top bar shows whether threading is on and opens a dialog explaining
+why, with a link to try threads (or to turn them off again).
 
 ## Fields
 

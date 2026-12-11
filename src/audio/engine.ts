@@ -18,10 +18,61 @@ type AnyAudioContext = typeof AudioContext;
 
 const GESTURES = ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousedown', 'keydown', 'click'];
 
+/**
+ * iOS plays Web Audio in the "ambient" audio session category, which the ring/silent switch mutes:
+ * the tab shows its speaker icon (the context runs) but nothing is heard. A game the player has
+ * switched the sound on for should play like a video does:
+ * - Safari 16.4+: the Audio Session API, navigator.audioSession.type = 'playback'.
+ * - older iOS: playing any HTML media element switches the page's session to playback; a silent
+ *   looping <audio> started inside the gesture does it (the long-standing "unmute" workaround).
+ * Either way, other apps' audio (music) pauses while the game plays, as with a video.
+ */
+let silentLoop: HTMLAudioElement | null = null;
+function setSessionType(type: 'playback' | 'ambient'): void {
+  const nav = navigator as Navigator & { audioSession?: { type: string } };
+  if (!nav.audioSession) return;
+  try {
+    nav.audioSession.type = type;
+  } catch {
+    // ignore
+  }
+}
+function playbackSession(): void {
+  const nav = navigator as Navigator & { audioSession?: { type: string } };
+  if (nav.audioSession) {
+    try {
+      nav.audioSession.type = 'playback';
+    } catch {
+      // ignore
+    }
+    return;
+  }
+  if (silentLoop || !/iPhone|iPad|iPod/.test(navigator.userAgent)) return;
+  // 0.1 s of 8 kHz silence as a WAV data URL
+  const samples = 800;
+  const bytes = new Uint8Array(44 + samples);
+  const v = new DataView(bytes.buffer);
+  const tag = (o: number, s: string) => { for (let i = 0; i < 4; i++) bytes[o + i] = s.charCodeAt(i); };
+  tag(0, 'RIFF'); v.setUint32(4, 36 + samples, true); tag(8, 'WAVE'); tag(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true);
+  v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); tag(36, 'data');
+  v.setUint32(40, samples, true);
+  bytes.fill(128, 44); // 8-bit unsigned silence
+  let s = '';
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  silentLoop = document.createElement('audio');
+  silentLoop.setAttribute('x-webkit-airplay', 'deny');
+  silentLoop.preload = 'auto';
+  silentLoop.loop = true;
+  silentLoop.src = 'data:audio/wav;base64,' + btoa(s);
+  void silentLoop.play().catch(() => {});
+}
+
 function newContext(): AudioContext | null {
   const w = window as unknown as { AudioContext?: AnyAudioContext; webkitAudioContext?: AnyAudioContext };
   const Ctor = w.AudioContext ?? w.webkitAudioContext;
   if (!Ctor) return null;
+  playbackSession();
   const ctx = new Ctor({ latencyHint: 'interactive' });
   // iOS: a silent one-sample buffer played inside the gesture unlocks output
   const b = ctx.createBuffer(1, 1, ctx.sampleRate);
@@ -199,11 +250,16 @@ export class AudioEngine {
     if (this.muted || this.hidden) {
       this.live = false;
       if (ctx.state === 'running') void ctx.suspend().catch(() => {});
+      // muted: give the audio session back (other apps' music may play again)
+      if (this.muted) setSessionType('ambient');
+      silentLoop?.pause();
     } else if (ctx.state !== 'running') {
       // stale beds and voices from before the suspension: start clean
       this.ev.fill(0);
       this.ev[0] = EV_PANIC;
       this.push();
+      setSessionType('playback');
+      if (silentLoop) void silentLoop.play().catch(() => {});
       void ctx.resume().catch(() => {});
     }
   }

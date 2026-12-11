@@ -1,0 +1,33 @@
+# Served with the game (Apache). Cross-origin isolation (COOP + COEP) gives the page
+# SharedArrayBuffer, so the threaded build can run.
+# - iPhone/iPad Safari gets the page without it and runs the single-threaded build: there, the
+#   threaded path has hung the whole site (every page, even static ones) until Safari was restarted.
+#   (iPadOS Safari reports a Mac user agent: the game itself still picks the single-threaded build.)
+# - ?coi=0 opts any browser out (a manual escape hatch).
+# - ?coi=1 opts an iPhone/iPad back in, at the player's own risk. The page's own requests (scripts,
+#   worker scripts) don't carry the query, so a Referer from a ?coi=1 page counts too: the worker
+#   scripts of an isolated page must be isolated as well.
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{QUERY_STRING} (^|&)coi=0(&|$) [OR]
+  RewriteCond %{HTTP_USER_AGENT} iPhone|iPad|iPod
+  RewriteCond %{QUERY_STRING} !(^|&)coi=1(&|$)
+  RewriteCond %{HTTP_REFERER} !(\?|&)coi=1(&|$|#)
+  RewriteRule ^ - [E=NO_COI:1]
+</IfModule>
+<IfModule mod_headers.c>
+  Header always set Cross-Origin-Opener-Policy "same-origin" env=!NO_COI
+  Header always set Cross-Origin-Embedder-Policy "require-corp" env=!NO_COI
+  # and strip them if a parent folder's .htaccess sets them for everyone
+  Header always unset Cross-Origin-Opener-Policy env=NO_COI
+  Header always unset Cross-Origin-Embedder-Policy env=NO_COI
+  Header unset Cross-Origin-Opener-Policy env=NO_COI
+  Header unset Cross-Origin-Embedder-Policy env=NO_COI
+  Header always set Cross-Origin-Resource-Policy "same-origin"
+  # the headers depend on the browser and the referrer: caches must not mix them up
+  Header append Vary "User-Agent, Referer"
+</IfModule>
+
+AddType application/wasm .wasm
+AddType text/javascript .mjs

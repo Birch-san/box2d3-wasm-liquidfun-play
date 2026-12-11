@@ -3,6 +3,7 @@
 // dependency on the local box2d3-wasm build).
 import type { Box2DModule } from 'box2d3-wasm';
 import type { FlavourRequest } from '../config';
+import { avoidThreads, isolationRefused } from '../platform';
 
 export type Box2D = Box2DModule;
 export type Flavour = 'deluxe' | 'compat';
@@ -37,6 +38,9 @@ export async function loadBox2D(
   if (request === 'compat') {
     flavour = 'compat';
     reason = 'compat requested';
+  } else if (request === 'auto' && avoidThreads()) {
+    flavour = 'compat';
+    reason = isolationRefused() ? 'threads turned off with ?coi=0' : 'iPhone/iPad: threads are off by default there (add ?coi=1 to try them)';
   } else if (!simd) {
     flavour = 'compat';
     reason = 'no WASM SIMD';

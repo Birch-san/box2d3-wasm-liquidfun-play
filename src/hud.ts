@@ -2,6 +2,7 @@
 import type { Game } from './game';
 import { loadSettings, reloadWith, saveSettings, type Quality } from './config';
 import { WARPS } from './level/level';
+import { isAppleMobile, isolationForced, isolationRefused } from './platform';
 
 declare global {
   interface Performance {
@@ -53,6 +54,12 @@ export class Hud {
     this.speaker = el('button', 'speaker', bar, s.muted ? '🔇' : '🔊');
     this.speaker.title = 'Sound on / off (M)';
     this.speaker.addEventListener('click', () => this.toggleMute());
+    // threading on / off, with a dialog explaining why (and, on iPhone/iPad, how to try threads anyway)
+    const L0 = game.loaded;
+    const threads = el('button', 'threads', bar, L0.threads > 0 ? `threads: ${L0.threads}` : 'threads: OFF');
+    threads.title = 'About threading';
+    if (L0.threads === 0) threads.classList.add('off');
+    threads.addEventListener('click', () => this.threadsDialog());
     for (const w of WARPS) {
       const b = el('button', '', bar, w.label);
       b.title = `Visit ${w.label}`;
@@ -178,6 +185,84 @@ export class Hud {
     w.title = 'Wand: attract (tap for repel)';
     // the prompt itself is clickable too (desktop: clicking the "E / ✋" prompt does the same as E)
     return [l, r, j, m, p, u, w, this.prompt];
+  }
+
+  private dialog: HTMLDivElement | null = null;
+
+  /** a closeable dialog about threading: why it is off (or on), and how to change that */
+  private threadsDialog(): void {
+    if (this.dialog) {
+      this.dialog.remove();
+      this.dialog = null;
+      return;
+    }
+    const L = this.game.loaded;
+    const d = el('div', 'hud dialog scrollable', document.body);
+    this.dialog = d;
+    const close = el('button', 'close', d, '✕');
+    close.title = 'Close';
+    close.addEventListener('click', () => { d.remove(); this.dialog = null; });
+    const p = (text: string) => el('p', '', d, text);
+    const link = (text: string, url: URL) => {
+      const a = el('a', 'action', d, text);
+      a.href = url.href;
+    };
+    const here = (change: (q: URLSearchParams) => void) => {
+      const u = new URL(location.href);
+      change(u.searchParams);
+      return u;
+    };
+    const apple = isAppleMobile();
+    const forced = isolationForced();
+    const offUrl = here((q) => { q.delete('flavour'); q.set('coi', '0'); });
+    const howToTurnOff = () => {
+      p('To turn threading off explicitly, add coi=0 to the address (it replaces coi=1 if that is there). ' +
+        'The page is then not cross-origin isolated and runs the single-threaded build, on any browser:');
+      el('code', 'url', d, offUrl.href);
+    };
+    if (L.threads > 0) {
+      el('h3', '', d, `Threads: ${L.threads}`);
+      p(`Box2D steps the world and the particle systems on ${L.threads} worker threads (the "deluxe" build: ` +
+        'WASM SIMD + threads, which needs a cross-origin isolated page for SharedArrayBuffer).');
+      if (apple && forced) {
+        p('You turned threads on with ?coi=1. If the site ever gets stuck on a blank white page (every page of ' +
+          'it, even after reloading), force-quit Safari: swipe it away in the app switcher, then open the game ' +
+          'again without coi=1 in the address.');
+      }
+      howToTurnOff();
+      link('Turn threads off', offUrl);
+      return;
+    }
+    el('h3', '', d, 'Threads: OFF');
+    p(`This page runs the single-threaded ("compat") build of Box2D. Reason: ${L.reason}.`);
+    if (isolationRefused()) {
+      p('You turned threading off with coi=0 in the address. Remove it to go back to the default' +
+        (apple ? ' (on iPhone and iPad that is single threaded too; see coi=1 to try threads there).' : '.'));
+      link('Back to the default', here((q) => { q.delete('coi'); q.delete('flavour'); }));
+    } else if (apple && !forced) {
+      p('On iPhone and iPad, Safari has been seen to get stuck after the multi-threaded build ran: every page of ' +
+        'this site (even simple static ones) then loaded as a blank white page, in normal and private tabs, until ' +
+        'Safari was force-quit. Threads on a phone gain little anyway, so they are off by default here.');
+      p('You can try threads at your own risk. The page reloads with ?coi=1 (and may reload once more to set up ' +
+        'the isolation it needs). If you then get a blank white page that does not go away: force-quit Safari ' +
+        '(swipe it away in the app switcher) and open the game again with coi=0 in the address (or without ' +
+        'coi=1), for example:');
+      el('code', 'url', d, offUrl.href);
+      link('Try threads (at your own risk)', here((q) => { q.set('coi', '1'); q.delete('flavour'); }));
+    } else if (apple && forced) {
+      p('You asked for threads with ?coi=1, but the page still is not cross-origin isolated (or the threaded build ' +
+        'did not start in time), so it fell back to this build.');
+      link('Go back to the default', here((q) => { q.delete('coi'); q.delete('flavour'); }));
+      howToTurnOff();
+    } else if (!L.isolated) {
+      p('Threads need SharedArrayBuffer, which browsers only allow on cross-origin isolated pages (the server sends ' +
+        'COOP and COEP headers, or the game\'s service worker adds them).');
+      link('Retry with threads', here((q) => { q.set('coi', '1'); q.delete('flavour'); }));
+      howToTurnOff();
+    } else {
+      link('Retry with the threaded build', here((q) => { q.set('flavour', 'deluxe'); q.delete('coi'); }));
+      howToTurnOff();
+    }
   }
 
   /** a context prompt (what E / the hand button does here); '' hides it. Only touches the DOM on change */

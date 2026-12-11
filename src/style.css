@@ -118,8 +118,14 @@ html, body {
   display: block;
 }
 .hud.touch {
+  /* finger-sized buttons: about 9 mm on a phone, never so big that the two clusters meet in portrait */
+  --tb: clamp(64px, 21vw, 92px);
+  --tg: 10px;
+  --tm: max(12px, env(safe-area-inset-left));
+  --tmr: max(12px, env(safe-area-inset-right));
+  --tmb: max(14px, env(safe-area-inset-bottom));
   inset: auto 0 0 0;
-  height: 120px;
+  height: calc(var(--tb) * 3 + 60px);
   display: none;
 }
 .hud.touch.show {
@@ -127,26 +133,35 @@ html, body {
 }
 .hud.touch button {
   position: absolute;
-  bottom: 18px;
-  width: 64px;
-  height: 64px;
-  font-size: 26px;
+  bottom: var(--tmb);
+  width: var(--tb);
+  height: var(--tb);
+  font-size: calc(var(--tb) * 0.42);
   border-radius: 50%;
   pointer-events: auto;
   touch-action: none;
 }
-.hud.touch .tl { left: 16px; }
-.hud.touch .tr { left: 92px; }
-.hud.touch .tj { right: 16px; }
-.hud.touch .tm { right: 92px; }
-.hud.touch .tp { right: 16px; bottom: 92px; }
-.hud.touch .tu { right: 92px; bottom: 92px; }
-.hud.touch .tw { right: 168px; }
+/* left thumb: walk */
+.hud.touch .tl { left: var(--tm); }
+.hud.touch .tr { left: calc(var(--tm) + var(--tb) + var(--tg)); }
+/* right thumb: jump (bottom right) with ground pound above it; magic beside jump, use above magic */
+.hud.touch .tj { right: var(--tmr); }
+.hud.touch .tp { right: var(--tmr); bottom: calc(var(--tmb) + var(--tb) + var(--tg)); }
+.hud.touch .tm { right: calc(var(--tmr) + var(--tb) + var(--tg)); }
+.hud.touch .tu { right: calc(var(--tmr) + var(--tb) + var(--tg)); bottom: calc(var(--tmb) + var(--tb) + var(--tg)); }
+/* the wand mode: smaller, above the ground pound button */
+.hud.touch .tw {
+  right: var(--tmr);
+  bottom: calc(var(--tmb) + 2 * (var(--tb) + var(--tg)));
+  width: calc(var(--tb) * 0.72);
+  height: calc(var(--tb) * 0.72);
+  font-size: calc(var(--tb) * 0.32);
+}
 .hud.touch .tw.repel { background: rgba(120, 200, 255, 0.45); }
 .hud.prompt {
   cursor: pointer;
   left: 50%;
-  bottom: 140px;
+  bottom: calc(clamp(64px, 21vw, 92px) * 2 + 50px);
   transform: translateX(-50%);
   padding: 6px 14px;
   border-radius: 14px;
@@ -195,4 +210,61 @@ html, body {
   white-space: pre-wrap;
   text-align: center;
   max-width: 70ch;
+}
+
+.hud.bar button.threads.off {
+  color: #ffd25a;
+}
+.hud.dialog {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 10;
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 16px 20px 18px;
+  border-radius: 14px;
+  background: rgba(16, 12, 34, 0.96);
+  border: 1px solid #ffd25a55;
+  color: #e9e6ff;
+  font-size: 14px;
+  line-height: 1.5;
+  pointer-events: auto;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.hud.dialog h3 {
+  margin: 0 28px 8px 0;
+  color: #ffd25a;
+  font-size: 17px;
+}
+.hud.dialog p {
+  margin: 0 0 10px;
+}
+.hud.dialog .close {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+}
+.hud.dialog a.action {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 6px 14px;
+  border-radius: 10px;
+  border: 1px solid #ffd25a88;
+  color: #ffd25a;
+  text-decoration: none;
+}
+.hud.dialog code.url {
+  display: block;
+  margin: 0 0 12px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #00000055;
+  font: 12px/1.4 ui-monospace, Menlo, monospace;
+  word-break: break-all;
+  user-select: all;
+  -webkit-user-select: all;
 }
