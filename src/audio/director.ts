@@ -31,6 +31,7 @@ import { MAT_RAIN, Surface } from '../physics/materials';
 import { Wind, WIND_STRIDE } from '../physics/gravity';
 import { clock } from '../math';
 import { LEVEL, type PlanetName } from '../level/level';
+import { MaterialSounds } from './materialSounds';
 
 /** rate limit slots: the Sfx ids, then the polled sounds */
 const R_STEP = Sfx.Count, R_STROKE = Sfx.Count + 1, R_CREAK = Sfx.Count + 2, R_CRACKLE = Sfx.Count + 3,
@@ -46,9 +47,11 @@ export class SoundDirector {
   private readonly last = new Float64Array(R_SLOTS).fill(-99);
   private time = 0;
   /** place(): input position, outputs gain and pan */
-  private readonly at = new Float64Array(2);
-  private gainOut = 0;
-  private panOut = 0;
+  readonly at = new Float64Array(2);
+  gainOut = 0;
+  panOut = 0;
+  /** the materials showcase's sounds (src/audio/materialSounds.ts) */
+  private readonly materials: MaterialSounds;
   // the view (set each frame)
   private vx = 0;
   private vy = 0;
@@ -78,15 +81,16 @@ export class SoundDirector {
     this.engine = new AudioEngine(s.muted, s.volume);
     this.ev = this.engine.ev;
     for (const [name, p] of Object.entries(game.level.planets)) this.sourcePlanet[p.source] = name;
+    this.materials = new MaterialSounds(this);
   }
 
-  private irand(k: number): number {
+  irand(k: number): number {
     this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0;
     return ((this.seed >>> 16) * k) >>> 16;
   }
 
   /** gain / pan for the position in `at` (outputs gainOut, panOut) */
-  private place(): void {
+  place(): void {
     const dx = this.at[0] - this.vx, dy = this.at[1] - this.vy;
     const lx = this.vc * dx + this.vs * dy;
     const d = Math.sqrt(dx * dx + dy * dy);
@@ -98,14 +102,14 @@ export class SoundDirector {
     this.panOut = p * 0.85;
   }
 
-  private ok(slot: number, gap: number): boolean {
+  ok(slot: number, gap: number): boolean {
     if (this.time - this.last[slot] < gap) return false;
     this.last[slot] = this.time;
     return true;
   }
 
   /** start a note record of a family with the placed gain (times `level`) and pan */
-  private begin(family: number, level: number): Float32Array {
+  begin(family: number, level: number): Float32Array {
     const e = this.ev;
     e.fill(0);
     e[0] = EV_NOTE;
@@ -115,7 +119,7 @@ export class SoundDirector {
     return e;
   }
 
-  private send(): void {
+  send(): void {
     if (this.ev[N_GAIN] > 0.0004) this.engine.send();
   }
 
@@ -766,6 +770,8 @@ export class SoundDirector {
         }
         return;
       }
+      default:
+        if (id > Sfx.GumSnap) this.materials.event(id, s, extra);
     }
   }
 
@@ -824,6 +830,9 @@ export class SoundDirector {
     if (w.gum > 0.2) return Surface.Gum;
     if (w.foam > 0.25) return Surface.Foam;
     if (w.wading || w.inWater) return Surface.Water;
+    // the materials showcase: snow and gravel (particles) underfoot, rubber
+    const mat = g.peak.underfoot || g.atelier.underfoot;
+    if (mat !== 0) return mat;
     const on = w.standingOn;
     if (on && on.kind !== 0) {
       if (on.name === 'trampoline') return Surface.Trampoline;
@@ -911,6 +920,12 @@ export class SoundDirector {
       case Surface.Metal:
         e[Z_DUR] = 0.12; e[Z_MODE] = Lo.BP; e[Z_F0] = 3000 * k; e[Z_Q] = 8; e[Z_THUMP] = 620 * k;
         e[Z_THUMP_GAIN] = 0.15;
+        break;
+      case Surface.Gravel:
+      case Surface.Snow:
+      case Surface.Glass:
+      case Surface.Rubber:
+        this.materials.footstep(e, surf, k);
         break;
       default: // rock
         e[Z_DUR] = 0.065; e[Z_MODE] = Lo.BP; e[Z_F0] = 2200 * k; e[Z_F1] = 1500; e[Z_Q] = 1.5;
