@@ -109,12 +109,26 @@ export class Witch {
   private stuckTime = 0;
   /** how often the last resort fired (for the regression sweeps; should stay rare) */
   unsticks = 0;
+  /** jumps so far (ground jumps and hops out of the water; for the sounds) */
+  jumps = 0;
   /** gravity source of the planet she last stood on (hysteresis in her field samples), -1 none */
   home = -1;
+  /** index1 of the shape under her feet (the ground ray's hit; for the footsteps) */
+  groundShape = 0;
+  // (these start as fractions and are zeroed in the constructor: a field first stored as a small
+  // integer and later as a fraction changes its representation, which deoptimises the code using it)
+  /** 0..1: how deep in mud she is (slows her walk and her jump) */
+  mud = 0.5;
+  /** 0..1: foam around her (no bath water) */
+  foam = 0.5;
+  /** 0..1: gum round her boots (it slows her; the adhesion itself is physical) */
+  gum = 0.5;
   /** the body she stands on (null in the air or swimming) */
   standingOn: BodyRec | null = null;
   /** set by the game: an upward bounce (m/s) out of lava on the next step */
   bounceQueued = 0;
+  /** set by the trampoline: launch straight up at this absolute speed (m/s) on the next step */
+  launchUp = 0.5;
   /** set by the game every step: the wind velocity at her position (trees blowing / inhaling) */
   windX = 0;
   windY = 0;
@@ -144,6 +158,10 @@ export class Witch {
     physics.dynamics.splice(physics.dynamics.indexOf(this.rec), 1);
     this.x = x;
     this.y = y;
+    this.mud = 0;
+    this.foam = 0;
+    this.gum = 0;
+    this.launchUp = 0;
 
     // one pogo joint definition for the bodies and flags (body A changes with the ground); the frames,
     // normal, spring and warm starting values of each step's joint come from the argument block
@@ -311,6 +329,13 @@ export class Witch {
     const wet = oceanSub > particleWet ? oceanSub : particleWet;
     this.wet = wet;
     this.inWater = wet > 0.3;
+    // mud around her feet (from the same probe): thick going
+    const md = field.probeMud / 35;
+    this.mud += ((md > 1 ? 1 : md) - this.mud) * 0.25;
+    const gm = field.probeGum / 30;
+    this.gum += ((gm > 1 ? 1 : gm) - this.gum) * 0.25;
+    const fm = field.probeFoam / 90;
+    this.foam += ((fm > 1 ? 1 : fm) - this.foam) * 0.25;
 
     // ---------------------------------------------------------------- ground probe
     // from the centre of the lower capsule circle, along -up
@@ -331,7 +356,8 @@ export class Witch {
       nX = f[s + 2];
       nY = f[s + 3];
       fraction = f[s + 4];
-      ground = physics.shapeOwner.get(f[s + 5] | 0);
+      this.groundShape = f[s + 5] | 0;
+      ground = physics.shapeOwner.get(this.groundShape);
     }
     this.groundDistance = hit ? fraction * rayLength : rayLength;
     const groundDot = hit ? nX * upx + nY * upy : 1;
@@ -475,7 +501,7 @@ export class Witch {
       }
     }
     // wading in shallow water slows the run
-    const desired = (this.wading || (this.inWater && !this.swimming) ? 0.6 : 1) * this.maxSpeed * Math.abs(throttle);
+    const desired = (this.wading || (this.inWater && !this.swimming) ? 0.6 : 1) * (1 - 0.55 * this.mud) * (1 - 0.4 * this.gum) * this.maxSpeed * Math.abs(throttle);
     if (desired > 0) {
       const current = newVt * dir;
       const add = desired - current;
@@ -510,11 +536,14 @@ export class Witch {
       this.jumping = true;
       this.jumpTicks = 0;
       this.pounding = false;
-    } else if (this.bounceQueued > 0) {
-      // bounced out of lava: straight up, whatever she was doing
-      launchX = upx * (this.bounceQueued - relVn);
-      launchY = upy * (this.bounceQueued - relVn);
+    } else if (this.bounceQueued > 0 || this.launchUp > 0) {
+      // bounced out of lava (relative to the ground) or off the trampoline (absolute): straight up,
+      // whatever she was doing
+      const vu = this.launchUp > 0 ? this.launchUp - (vx * upx + vy * upy) : this.bounceQueued - relVn;
+      launchX = upx * vu;
+      launchY = upy * vu;
       this.bounceQueued = 0;
+      this.launchUp = 0;
       dv = 0;
       this.onGround = false;
       this.walkable = false;
@@ -524,8 +553,10 @@ export class Witch {
       this.pounding = false;
     } else if (input.jumpPressed && this.onGround && this.recover <= 0) {
       // any ground she stands on: from a steep flank the jump also kicks her off it
-      jumpDv = Math.max(0, this.jumpSpeed - relVn);
+      // (mud holds on to her feet a little)
+      jumpDv = Math.max(0, this.jumpSpeed * (1 - 0.3 * this.mud) * (1 - 0.15 * this.gum) - relVn);
       if (!this.walkable) tangentDv = (nX * tx + nY * ty) * 3;
+      this.jumps++;
       this.onGround = false;
       this.walkable = false;
       this.wading = false;
@@ -563,6 +594,7 @@ export class Witch {
       if ((input.jumpPressed && (nearSurface || support)) || this.clamber > 0.3) {
         // a hop out of the water: enough to climb onto the boat, a bank, the beach or the islet
         jumpDv = Math.max(0, 7.8 - relVn);
+        this.jumps++;
         if (this.clamber > 0.3) tangentDv = 1.5 * dir;
         this.clamber = 0;
         this.jumping = true;

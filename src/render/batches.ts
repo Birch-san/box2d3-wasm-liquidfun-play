@@ -131,6 +131,10 @@ export const enum SpriteMode {
   Tinted = 6,
   /** a soft cloud puff (premultiplied, lit from the top) */
   Cloud = 7,
+  /** a soap bubble: thin-film rim (param: hue offset) */
+  Bubble = 8,
+  /** a strand of gum: a thin string across v (quad: a along the strand, b across it) */
+  Strand = 9,
 }
 
 const SPRITE_FLOATS = 6; // x, y, u, v, mode, param

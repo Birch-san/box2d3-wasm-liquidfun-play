@@ -64,7 +64,8 @@ const SKINS: Record<SkinName, Slot[]> = {
 
 export class WitchAnimator {
   skin: SkinName = 'magical';
-  private phase = 0;
+  /** walk / swim cycle phase (a footstep or a stroke every pi) */
+  phase = 0;
   private flip = 1;
   private readonly cape = new Spring();
   private readonly hair = new Spring();

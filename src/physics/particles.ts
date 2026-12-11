@@ -12,6 +12,7 @@ import type { b2ParticleGroupId, b2ParticleSystemId } from 'box2d3-wasm';
 import type { Physics } from './physics';
 import { clock, rng } from '../math';
 import type { Attractor } from './gravity';
+import { Sfx, sfx } from '../audio/events';
 
 export interface Emitter {
   x: number;
@@ -40,6 +41,9 @@ export interface GroupOptions {
   material: number;
   lifetime?: number;
   strength?: number;
+  /** initial velocity (a gum blob thrown at a ceiling sticks when it arrives) */
+  vx?: number;
+  vy?: number;
   /** per particle colour jitter (sand grains), +- this much per channel */
   jitter?: number;
   canBeEmpty?: boolean;
@@ -63,6 +67,11 @@ export interface SystemOptions {
   staticPressureStrength?: number;
   dampingStrength?: number;
   density?: number;
+  /** gum: bond stiffness, break stretch, plasticity (1/s); adhesion (m/s^2 per touching particle) */
+  gumStrength?: number;
+  gumBreakStretch?: number;
+  gumPlasticity?: number;
+  adhesionStrength?: number;
 }
 
 export class Particles {
@@ -97,6 +106,9 @@ export class Particles {
   colors = 0;
   weights = 0;
   count = 0;
+  /** int32 index of the gum bonds (5 words each: a, b, flags, strength, rest length bits) and their count */
+  gumBonds = 0;
+  gumBondCount = 0;
 
   readonly emitters: Emitter[] = [];
   /** int32 output block of b2ParticleSystem_GetBufferOffsets (malloc'ed once) */
@@ -137,6 +149,10 @@ export class Particles {
     def.ejectionStrength = 0.5;
     def.destroyByAge = o.destroyByAge ?? false;
     def.lifetimeGranularity = 1 / 30;
+    if (o.gumStrength !== undefined) def.gumStrength = o.gumStrength;
+    if (o.gumBreakStretch !== undefined) def.gumBreakStretch = o.gumBreakStretch;
+    if (o.gumPlasticity !== undefined) def.gumPlasticity = o.gumPlasticity;
+    if (o.adhesionStrength !== undefined) def.adhesionStrength = o.adhesionStrength;
     def.iterationCount = b2.b2CalculateParticleIterations(10, radius, o.dt);
     this.systemId = b2.b2CreateParticleSystem(physics.worldId, def);
     def.delete();
@@ -168,6 +184,8 @@ export class Particles {
     this.velocities = i32[o + S.velocities] >> 2;
     this.colors = i32[o + S.colors];
     this.weights = i32[o + S.weights] >> 2;
+    this.gumBonds = i32[o + S.gumBonds] >> 2;
+    this.gumBondCount = i32[o + S.gumBondCount];
   }
 
   get iterationCount(): number {
@@ -192,6 +210,10 @@ export class Particles {
     def.color.a = o.material;
     if (o.lifetime) def.lifetime = o.lifetime;
     if (o.strength !== undefined) def.strength = o.strength;
+    if (o.vx !== undefined || o.vy !== undefined) {
+      def.linearVelocity.x = o.vx ?? 0;
+      def.linearVelocity.y = o.vy ?? 0;
+    }
     const groupId = b2.b2CreateParticleGroup(this.systemId, def);
     def.delete();
     const after = b2.b2ParticleSystem_GetParticleCount(this.systemId);
@@ -331,11 +353,53 @@ export class Particles {
     }
   }
 
-  /** after each step: fresh offsets and the region's contact hook */
+  /** raise splash sounds from particles hitting bodies (every few steps; off for the waterfall) */
+  splashSounds = false;
+  private splashTick = 0;
+
+  /** after each step: fresh offsets, the region's contact hook, the splash sounds */
   postStep(): void {
-    if (this.paused || !this.onStep) return;
+    if (this.paused) return;
+    const listen = this.splashSounds && (++this.splashTick & 3) === 0;
+    if (!this.onStep && !listen) return;
     this.readBuffers(false);
-    this.onStep();
+    if (this.onStep) this.onStep();
+    if (listen) this.impactScan();
+  }
+
+  /**
+   * particles moving fast into a body (a crate dropped in the water, Mizuha's belly flop, a boat
+   * bumping the surf): a sample of the step's particle-body contacts; one sound event with the mean
+   * position and the count as strength
+   */
+  private impactScan(): void {
+    const mem = this.physics.mem;
+    const i32 = mem.i32, f32 = mem.f32;
+    const o = this.offsetsIndex, S = this.slot;
+    const bodyContacts = i32[o + S.bodyContacts] >> 2;
+    const count = i32[o + S.bodyContactCount];
+    if (count === 0) return;
+    const BW = this.physics.b2.B2_PARTICLE_BODY_CONTACT_WORDS;
+    const n = this.count;
+    const stride = count > 256 ? (count / 128) | 0 : 1;
+    let hits = 0, sx = 0, sy = 0;
+    for (let c = 0; c < count; c += stride) {
+      const k = bodyContacts + c * BW;
+      const p = i32[k];
+      if (p >= n) continue;
+      // the normal points from the particle into the shape: moving fast into it
+      const vx = f32[this.velocities + 2 * p], vy = f32[this.velocities + 2 * p + 1];
+      const vn = vx * f32[k + 4] + vy * f32[k + 5];
+      if (vn < 4) continue;
+      hits++;
+      sx += f32[this.positions + 2 * p];
+      sy += f32[this.positions + 2 * p + 1];
+    }
+    if (hits < 3) return;
+    sfx.a[0] = sx / hits;
+    sfx.a[1] = sy / hits;
+    sfx.a[2] = (hits * stride) / 40;
+    sfx.push(Sfx.Splash);
   }
 
   /** radius of the next splash */

@@ -25,6 +25,10 @@ import { Weather } from './weather';
 import { Boat } from './boat';
 import { Wind, WIND_STRIDE } from './physics/gravity';
 import { BodyKind } from './physics/physics';
+import { Bubble } from './bubble';
+import { Gum } from './gum';
+import { SoundDirector } from './audio/director';
+import { Sfx, sfx } from './audio/events';
 
 const FLUID_SCALE = { low: 0.35, medium: 0.45, high: 0.5, ultra: 0.7 } as const;
 
@@ -48,13 +52,17 @@ export class Game {
   readonly volcano: Volcano;
   readonly boat: Boat;
   readonly weather: Weather;
+  readonly bubble: Bubble;
+  readonly gum: Gum;
+  readonly sound: SoundDirector;
   readonly ripples = new Ripples();
   readonly witchAnim = new WitchAnimator();
   readonly taskSystem: TaskSystem | null;
 
   time = 0;
-  private readonly view: View = { x: 0, y: 0, angle: 0, height: 18, time: 0 };
-  private readonly mouseWorld = new Float64Array(2);
+  readonly view: View = { x: 0, y: 0, angle: 0, height: 18, time: 0 };
+  /** the cursor in world coordinates */
+  readonly mouseWorld = new Float64Array(2);
   private readonly attractor: Attractor = { x: 0, y: 0, mode: 0, radius: 3.2, strength: 55 };
   private readonly charInput: CharacterInput = { throttle: 0, jumpPressed: false, jumpHeld: false, poundPressed: false };
   private readonly drawWorldBound: (b: SpriteBatch) => void;
@@ -86,7 +94,7 @@ export class Game {
     const R = LEVEL.particleRadius;
     const sys = (name: RegionName, cx: number, cy: number, regionRadius: number, maxCount: number, extra: Partial<SystemOptions> = {}) =>
       new Particles(this.physics, { name, radius: R, maxCount: Math.round(maxCount), dt, cx, cy, regionRadius, ...extra });
-    const V = LEVEL.volcano, W = LEVEL.weather;
+    const V = LEVEL.volcano, W = LEVEL.weather, BB = LEVEL.bubble, GM = LEVEL.gum;
     this.systems = {
       hub: sys('hub', 0, 12, 28, B.honey * scale + B.paintRate * B.paintLifetime * 2.2 + bursts + 400),
       escher: sys('escher', LEVEL.escher.x, LEVEL.escher.y, 19, B.escher * scale + 600 + bursts),
@@ -98,9 +106,22 @@ export class Game {
         destroyByAge: true, viscousStrength: 0.9, surfaceTension: 0.3,
       }),
       // rain: tensile drops that bead and pool, destroyed by age so the count stays steady
-      weather: sys('weather', W.x, W.y, 19, B.rain * scale * 1.25 + B.sap + bursts, { destroyByAge: true, surfaceTension: 0.25 }),
+      weather: sys('weather', W.x, W.y, 19, B.rain * scale * 1.25 + B.sap + B.mud * scale + bursts, {
+        // (the mud is adhesive: a moderate grip, so it clings to boots and walls but peels off)
+        destroyByAge: true, surfaceTension: 0.25, adhesionStrength: 45,
+      }),
+      // the bubble bath: a light system (light to push, the ducks float), cohesive foam and bath water
+      bubble: sys('bubble', BB.x, BB.y, 15, (B.bathWater + B.foam) * scale * 1.35 + bursts, {
+        density: 0.5, viscousStrength: 0.35, surfaceTension: 0.12,
+      }),
+      // bubble gum: bonded, plastic, sticky; the adhesion is kept below what her legs can pull against
+      gum: sys('gum', GM.x, GM.y, 14, (B.gumPuddle * 2 + B.gumBlobs * 70) * scale * 1.4 + bursts, {
+        viscousStrength: 0.4, gumStrength: 0.25, gumBreakStretch: 2.5, gumPlasticity: 2, adhesionStrength: 230,
+      }),
     };
     this.systemList = Object.values(this.systems);
+    // splash sounds from particles hitting bodies (not the waterfall: its bed covers the plunge pool)
+    for (const name of ['hub', 'ocean', 'dam', 'bubble', 'gum'] as const) this.systems[name].splashSounds = true;
     this.level = buildLevel(this.physics, this.systems, scale);
 
     const spawn = this.level.planets[LEVEL.spawn.planet as PlanetName];
@@ -111,6 +132,8 @@ export class Game {
     this.volcano = new Volcano(this.physics, this.systems.volcano, this.level.volcano, this.witch, this.sparkles, this.smoke);
     this.weather = new Weather(this.physics, this.systems.weather, this.level.weather, this.witch, this.sparkles,
       Math.round(LEVEL.budget.leaves * Math.min(1.2, 0.5 + scale * 0.5)));
+    this.bubble = new Bubble(this.physics, this.systems.bubble, this.level.bubble, this.witch, this.sparkles);
+    this.gum = new Gum(this.physics, this.systems.gum, this.level.gum);
     this.witch.upx = Math.cos(LEVEL.spawn.angle);
     this.witch.upy = Math.sin(LEVEL.spawn.angle);
     this.camera.angleOmega *= settings.camTurn;
@@ -130,6 +153,7 @@ export class Game {
     this.witchAnim.skin = settings.skin;
     this.drawWorldBound = (b) => this.drawWorld(b);
     this.drawOverlayBound = (b) => this.drawOverlay(b);
+    this.sound = new SoundDirector(this);
     this.hud = new Hud(hudRoot, this);
     this.input.bindTouchButtons(...this.hud.touchButtons());
 
@@ -233,6 +257,10 @@ export class Game {
 
     if (input.burstQueued) {
       input.burstQueued = false;
+      sfx.a[0] = this.mouseWorld[0];
+      sfx.a[1] = this.mouseWorld[1];
+      sfx.a[2] = 1;
+      sfx.push(Sfx.Burst);
       this.systemAt(this.mouseWorld[0], this.mouseWorld[1]).requestBurst(this.mouseWorld[0], this.mouseWorld[1], LEVEL.budget.burst);
     }
     if (input.useQueued) {
@@ -257,8 +285,12 @@ export class Game {
     input.poundQueued = false;
     // tree moods and their winds (before Mizuha and the particles feel them)
     this.weather.step(!this.systems.weather.paused);
+    // the trampoline (may take a jump press as a pump) before she moves
+    this.bubble.step(ci);
+    this.gum.step();
     this.witch.update(ci);
     if (this.witch.poundLanded) this.poundImpact();
+    this.landing();
 
     // swimming probe around the witch for the particle pass
     physics.field.probe[0] = this.witch.x;
@@ -307,6 +339,10 @@ export class Game {
       w.launchSpeed = p.speed;
       this.padCooldown = 2.5;
       p.bounce = 1;
+      sfx.a[0] = p.x;
+      sfx.a[1] = p.y;
+      sfx.a[2] = 1;
+      sfx.push(Sfx.Springboard);
       for (let k = 0; k < 24; k++) {
         const a = (k / 24) * 6.283;
         const ea = this.sparkles.a;
@@ -324,10 +360,58 @@ export class Game {
     }
   }
 
+  /** landings: the sound, and a splat when she lands in mud */
+  private wasOnGround = true;
+  private landing(): void {
+    const w = this.witch;
+    const on = w.onGround && !w.swimming;
+    if (on && !this.wasOnGround && !w.pounding) {
+      const impact = -w.upSpeed;
+      if (impact > 2) {
+        const fx = w.x - w.upx * 0.87, fy = w.y - w.upy * 0.87;
+        sfx.a[0] = fx;
+        sfx.a[1] = fy;
+        sfx.a[2] = impact / 15;
+        sfx.push(w.mud > 0.2 ? Sfx.MudSplat : Sfx.Land);
+        if (w.mud > 0.2) this.mudSplat(fx, fy, impact);
+      }
+    }
+    this.wasOnGround = on;
+  }
+
+  /** brown droplets and a shove for the mud around her feet */
+  private mudSplat(fx: number, fy: number, impact: number): void {
+    const w = this.witch;
+    const ps = this.systems.weather;
+    ps.splashSpeed = 1.5 + impact * 0.25;
+    ps.splashRadius = 1.3;
+    ps.requestSplash(fx, fy);
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16 - 0.5) * 2.4;
+      const sp = 1.5 + (k % 4) * 0.7;
+      const ea = this.sparkles.a;
+      ea[0] = fx;
+      ea[1] = fy;
+      ea[2] = (w.upx * Math.cos(a) - w.upy * Math.sin(a)) * sp;
+      ea[3] = (w.upy * Math.cos(a) + w.upx * Math.sin(a)) * sp;
+      ea[4] = 0.6;
+      ea[5] = 0.09;
+      ea[6] = 110;
+      ea[7] = 74;
+      ea[8] = 44;
+      this.sparkles.emit();
+    }
+  }
+
   private poundImpact(): void {
     const w = this.witch;
     w.poundLanded = false;
     const fx = w.x - w.upx * 0.87, fy = w.y - w.upy * 0.87;
+    sfx.a[0] = fx;
+    sfx.a[1] = fy;
+    sfx.a[2] = 1;
+    sfx.push(w.mud > 0.2 ? Sfx.MudSplat : Sfx.Pound);
+    if (w.mud > 0.2) this.mudSplat(fx, fy, 14);
     // landing puff
     for (let k = 0; k < 30; k++) {
       const a = (k / 30) * 6.283;
@@ -355,12 +439,17 @@ export class Game {
   // ------------------------------------------------------------------ dam
   toggleDam(): void {
     const dam = this.level.dam;
+    sfx.a[0] = dam.lever[0];
+    sfx.a[1] = dam.lever[1];
+    sfx.a[2] = 1;
     if (dam.state === 0 || dam.state === 3) {
       dam.state = 1;
       dam.t = 0;
+      sfx.push(Sfx.DamOpen);
     } else if (dam.state === 2) {
       dam.state = 3;
       dam.t = 0;
+      sfx.push(Sfx.DamClose);
     }
   }
 
@@ -419,6 +508,10 @@ export class Game {
       input.statsToggle = false;
       this.hud.toggleStats();
     }
+    if (input.muteToggle) {
+      input.muteToggle = false;
+      this.hud.toggleMute();
+    }
     if (input.wheel !== 0) {
       this.camera.userZoom = Math.min(2.5, Math.max(0.5, this.camera.userZoom * Math.pow(1.1, input.wheel)));
       input.wheel = 0;
@@ -453,6 +546,7 @@ export class Game {
     this.frames++;
     this.frameMs += (performance.now() - t0 - this.frameMs) * 0.05;
     this.updatePrompt();
+    this.sound.frame();
     this.hud.update(frameDt);
   }
 
@@ -514,6 +608,10 @@ export class Game {
     if (w.splashEvent !== 0) {
       const into = w.splashEvent > 0;
       w.splashEvent = 0;
+      sfx.a[0] = w.x;
+      sfx.a[1] = w.y;
+      sfx.a[2] = 1;
+      sfx.push(into ? Sfx.SplashIn : Sfx.SplashOut);
       for (let k = 0; k < 26; k++) {
         const a = (Math.random() - 0.5) * 2.2;
         const sp = 2 + Math.random() * 3;
@@ -673,6 +771,9 @@ export class Game {
     this.jellies.render(b, this.renderer.atlas);
     this.mist.draw(b, this.renderer.timeRef, SpriteMode.Mist);
     this.smoke.draw(b, this.renderer.timeRef, SpriteMode.Mist);
+    // gum strands over the fluid pass, then the soap bubbles
+    this.gum.render(b);
+    this.bubble.render(b);
     if (this.renderer.showDebug) this.drawFields(b);
     this.sparkles.draw(b, this.renderer.timeRef);
     if (this.input.mouseInside) {
@@ -689,6 +790,19 @@ export class Game {
 
   /** debug overlay: the wind cones and the inhale sink (dashed outlines while active) */
   private drawFields(b: SpriteBatch): void {
+    this.bubble.drawDebug(b);
+    this.gum.drawDebug(b);
+    // the mud wallow's brim
+    const wi = this.level.weather, wp = wi.planet;
+    for (let i = 0; i <= 16; i++) {
+      const t = wi.mudAngle - wi.mudHalf + (2 * wi.mudHalf * i) / 16;
+      const q = b.args(SpriteMode.Glow, 200, 140, 80, 200);
+      q[0] = wp.cx + Math.cos(t) * wi.mudLevel;
+      q[1] = wp.cy + Math.sin(t) * wi.mudLevel;
+      q[2] = q[3] = 0.1;
+      q[4] = 0;
+      b.centred();
+    }
     const field = this.physics.field;
     const W = field.winds;
     for (let k = 0; k < field.windCount; k++) {

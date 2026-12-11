@@ -12,6 +12,14 @@ export const LEVEL = {
     rain: 2300,
     sap: 260,
     leaves: 170,
+    /** the bubble-bath planet's tub: bath water, and the foam on top of it */
+    bathWater: 700,
+    foam: 1000,
+    /** the mud wallow on the seasons planet */
+    mud: 600,
+    /** the gum planet: two puddles and the blobs under the wafer ledge (gum bonds are serial: modest) */
+    gumPuddle: 420,
+    gumBlobs: 2,
     dam: 4200,
     beachSand: 4200,
     surf: 3200,
@@ -114,8 +122,47 @@ export const LEVEL = {
     spring: { angle: 2.0, atmosphere: [150, 230, 170] as const },
     autumn: { angle: 2.0 - Math.PI, atmosphere: [255, 160, 80] as const },
     /** hollows where the rain collects */
-    hollows: [1.25, 2.75, -0.35, -1.95, 0.35],
+    hollows: [1.25, 2.75, -0.35, 0.35],
+    /** the mud wallow on the autumn side, past the leaf piles */
+    mud: { angle: -2.06, half: 0.4, depth: 1.1 },
     cloudHeight: 7.2,
+  },
+
+  /**
+   * Bubble-bath planet, above the tomato (springboard from the tomato's crown): a sunken tub of bath
+   * water under a thick layer of foam (one light particle system), an in-ground trampoline beside it, a
+   * golden tap that tops the tub up, rubber ducks and soap bubbles.
+   */
+  bubble: {
+    x: 0, y: 64, radius: 9,
+    // strong up to 11 m: the highest trampoline bounces (~9.6 m) stay in the full-strength shell
+    gravity: { g: 10, inner: 11, outer: 14 },
+    atmosphere: [255, 175, 235] as const,
+    /** the tub: centre angle, half width (rad), depth (m), rim height above the ground (m) */
+    tub: { angle: Math.PI / 2 + 0.52, half: 0.36, depth: 1.9, rim: 0.55 },
+    /** in-ground trampoline: centre angle, half length of the bed (m), pit depth (m) */
+    trampoline: { angle: Math.PI / 2 - 0.42, half: 2.1, pit: 2.0, segments: 12 },
+    ducks: [-0.12, 0.14],
+  },
+
+  /**
+   * Gum planet (springboard from the tomato's east side): a candy planetoid with two bubble-gum puddles
+   * that stick to her boots and pull strings, gum blobs that cling under a wafer ledge and drip in
+   * strings, and a gumball machine whose jawbreakers bounce off the candy and stick in the gum.
+   */
+  gum: {
+    x: 38, y: 36, radius: 8,
+    gravity: { g: 10, inner: 7, outer: 10 },
+    atmosphere: [255, 140, 205] as const,
+    /** puddles: centre angle, half width (rad), depth (m), colour */
+    puddles: [
+      { angle: Math.PI / 2 - 0.8, half: 0.3, depth: 0.7, color: [255, 96, 176] as [number, number, number] },
+      { angle: Math.PI / 2 + 0.95, half: 0.28, depth: 0.65, color: [110, 200, 255] as [number, number, number] },
+    ],
+    /** the wafer ledge the blobs hang from: centre angle, height of its underside (m), half length (m) */
+    ledge: { angle: Math.PI / 2 + 0.05, height: 2.7, half: 1.9 },
+    /** the gumball machine: angle, and its jawbreakers */
+    machine: { angle: -0.15, balls: 6 },
   },
 
   /** small moon with a reservoir held back by a kinematic sluice gate */
@@ -144,6 +191,12 @@ export const LAUNCH_PADS: { planet: PlanetName; angle: number; to: PlanetName; s
   { planet: 'orange', angle: -1.95, to: 'weather' },
   { planet: 'volcano', angle: (3 * Math.PI) / 4, to: 'orange', speed: 21 },
   { planet: 'weather', angle: 0.76, to: 'orange', speed: 21 },
+  // the tomato's crown (world up) to the bubble-bath planet above it, and back down
+  { planet: 'tomato', angle: Math.PI / 2 - 0.36, to: 'bubble' },
+  { planet: 'bubble', angle: -Math.PI / 2 - 0.3, to: 'tomato', speed: 19 },
+  // the tomato's east side to the gum planet, and back
+  { planet: 'tomato', angle: 0.12, to: 'gum', speed: 20 },
+  { planet: 'gum', angle: Math.PI + 0.32, to: 'tomato', speed: 20 },
 ];
 
 export interface JellyDef {
@@ -155,10 +208,10 @@ export interface JellyDef {
   outfit: 'none' | 'sunglasses' | 'ring' | 'swimsuit' | 'goggles';
 }
 
-export type PlanetName = 'orange' | 'tomato' | 'escher' | 'ocean' | 'dam' | 'volcano' | 'weather';
+export type PlanetName = 'orange' | 'tomato' | 'escher' | 'ocean' | 'dam' | 'volcano' | 'weather' | 'bubble' | 'gum';
 
 /** particle systems, one per region (the orange and the tomato share one) */
-export type RegionName = 'hub' | 'escher' | 'ocean' | 'dam' | 'volcano' | 'weather';
+export type RegionName = 'hub' | 'escher' | 'ocean' | 'dam' | 'volcano' | 'weather' | 'bubble' | 'gum';
 
 export const WARPS: { name: PlanetName; label: string; angle: number }[] = [
   { name: 'orange', label: 'Orange', angle: Math.PI / 2 + 0.25 },
@@ -168,4 +221,6 @@ export const WARPS: { name: PlanetName; label: string; angle: number }[] = [
   { name: 'dam', label: 'Dam', angle: Math.PI / 2 },
   { name: 'volcano', label: 'Meteors', angle: (3 * Math.PI) / 4 - 0.12 },
   { name: 'weather', label: 'Seasons', angle: 0.62 },
+  { name: 'bubble', label: 'Bubbles', angle: Math.PI / 2 - 0.05 },
+  { name: 'gum', label: 'Gum', angle: Math.PI / 2 - 0.3 },
 ];

@@ -86,6 +86,10 @@ export class Physics {
   /** per body: x, y, cos, sin (updated after each step for the bodies that moved) */
   xf = new Float32Array(4 * 256);
   readonly shapeOwner = new Map<number, BodyRec>();
+  /** what each shape sounds like underfoot (Surface, by shape index1; 0 = decided by the planet) */
+  readonly surface = new Uint8Array(65536);
+  /** the surface code given to the shapes created next (set by the level builder) */
+  surfaceTag = 0;
   readonly oceans: Ocean[] = [];
   /** the static body that holds all terrain, at the origin */
   readonly ground: BodyRec;
@@ -238,6 +242,7 @@ export class Physics {
   private registerShape(rec: BodyRec, shapeId: b2ShapeId, o: ShapeOptions): b2ShapeId {
     rec.shapes.push(shapeId);
     this.shapeOwner.set(shapeId.index1, rec);
+    if (shapeId.index1 < this.surface.length) this.surface[shapeId.index1] = this.surfaceTag;
     if (o.buoyant) rec.buoyant.push(shapeId);
     return shapeId;
   }

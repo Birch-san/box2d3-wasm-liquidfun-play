@@ -8,6 +8,11 @@ const step = (n) => { for (let i = 0; i < n; i++) g.loop.hooks.step(); };
 const P = g.level.planets;
 /** the planet whose surface she is closest to */
 const which = () => { let best = '', bd = 1e9; for (const [n, p] of Object.entries(P)) { const d = Math.hypot(w.x - p.cx, w.y - p.cy) - p.surface(Math.atan2(w.y - p.cy, w.x - p.cx)); if (d < bd) { bd = d; best = n; } } return best; };
+/**
+ * the frame loop is stopped, so the view never culls the particle systems: run the one of the planet's
+ * region (its gum, mud, foam act on her) and pause the others
+ */
+const regionOn = (name) => { const p = P[name]; const sys = g.systemAt(p.cx, p.cy); for (const s of g.systemList) s.setPaused(s !== sys); };
 /** drop her on a planet at an angle (from above the tallest feature: warps land just above the outline) */
-const drop = (name, a, settle = 55) => { g.warp(name, a); const p = P[name]; const r = p.surface(a) + 4.2; w.teleport(p.cx + Math.cos(a) * r, p.cy + Math.sin(a) * r); step(settle); };
+const drop = (name, a, settle = 55) => { regionOn(name); g.warp(name, a); const p = P[name]; const r = p.surface(a) + 4.2; w.teleport(p.cx + Math.cos(a) * r, p.cy + Math.sin(a) * r); step(settle); };
 const out = [];

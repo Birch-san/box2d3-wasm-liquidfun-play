@@ -5,13 +5,16 @@
 A little side-on planetoid platformer sandbox that shows off the particle system (LiquidFun for
 Box2D v3) in [box2d3-wasm](https://github.com/Birch-san/box2d3-wasm): a magical girl hops between a
 tomato, an orange and a few hand-made planetoids, each with its own gravity, and plays with water,
-honey, sand, jelly characters and an analytic-buoyancy sea.
+honey, sand, foam, mud, bubble gum, jelly characters and an analytic-buoyancy sea, to a procedural, musical
+soundtrack synthesised in an AudioWorklet.
 
 ![the beach](docs/screenshots/beach-wide.jpg)
 
 ![Kazehiko blowing the rain sideways](docs/screenshots/kazehiko-blowing-rain-slant.jpg)
 
 ![lava, obsidian and steam on the ember planet](docs/screenshots/lava-water-obsidian-steam.jpg)
+
+![bouncing off the trampoline on the bubble-bath planet](docs/screenshots/trampoline-bounce-high.jpg)
 
 - **The orange** (hub): stairs up to a lantern arch (pogo-joint stair climbing, hanging lanterns on
   revolute-joint chains), a paint basin where a red and a blue faucet meet and mix
@@ -69,6 +72,39 @@ honey, sand, jelly characters and an analytic-buoyancy sea.
     the wind (`b2Shape_ApplyWindFrom`) and regrow after a while.
   - **Leaves and petals**: a pool of light simulated sprites (local gravity, wind, flutter) that are
     shaken loose, blow round the planet, settle in drifts and are kicked up when she runs through.
+- **The bubble-bath planet** (springboard from the tomato's crown, which faces away from the orange,
+  and back): a tiled planetoid with a sunken **tub** of bath water under a thick layer of **foam**,
+  rubber ducks bobbing in it, soap bubbles drifting up and popping (touch them, or pull them with the
+  magic), and a golden tap that tops the tub up. The water and the foam are one light particle system
+  (`density` 0.5: light to push, the ducks float); the foam is viscous + tensile (cohesive, slow) and
+  gets its lightness and its floating from the field pass (a fraction of the gravity, buoyant under the
+  bath's still-water line). What is splashed out of the tub is given a lifetime (it pops or soaks
+  away, `SetParticleLifetime`) and the tap refills the tub to its starting counts. Beside it, an
+  in-ground **trampoline**: a bed of kinematic segments over a pit, driven by a spring-damper model of
+  its dip (see *Trampoline* below). Land on it and it gives; hold jump (or press it as you sink) to
+  pump each bounce higher, up to ~9 m; steer into the tub to dive into the foam and swim through it.
+- **Mud** on the seasons planet: a wallow on the autumn side, past the leaf piles. Heavy, viscous, a
+  little cohesive and sticky (`b2_viscousParticle | b2_tensileParticle | b2_adhesiveParticle`, heavier
+  gravity and drag in the field pass; the seasons system's `adhesionStrength` is a moderate 45 m/s² per
+  touching particle, so it clings to her boots and splats onto the trees' trunks and the fruit but peels
+  off again rather than gluing), brown with grit and a wet sheen; it slows Mizuha (walk and jump),
+  splats when she lands or pounds into it, can be pushed around and pulled with the magic, and the
+  rain that pools on it turns muddy.
+- **The gum planet** (springboard from the tomato's east side, and back): a peppermint-swirl candy
+  planetoid with two bubble-gum puddles, gum blobs that cling under a wafer ledge on a candy-cane post,
+  and a gumball machine. Gum is `b2_gumParticle | b2_adhesiveParticle`: touching gum bonds with plastic
+  springs that stretch, thin and snap, and re-form wherever gum touches gum (dripped blobs fuse into the
+  puddles and with each other), and it sticks to the shapes it touches with a bounded force (the gum
+  system's `adhesionStrength`, 230). Walking through a puddle the gum sticks to her boots and pulls
+  strings out of it and slows her (her walk and jump always out-pull the adhesion: the traps sweep
+  stays at 0). Blobs are thrown up at the ledge's underside (a blob only sticks when it arrives), hang,
+  grow as more is fed into them, and drip off in strings. The wand grabs a handful of gum (a stiff
+  spring to its tip, not the usual attractor, which would gather the whole puddle into a ball) and
+  stretches it until it snaps. The machine shoots jawbreakers (bouncy dynamic balls) that bounce off
+  the candy and stick in the gum. The bonds are drawn as thin strands over the fluid pass (the
+  `gumBonds` slot of `b2ParticleSystem_GetBufferOffsets`, read in place), and they creak (a PWM tone
+  bending up with the stretch) and pop when they snap. Stray gum (dripped, carried off on her boots or
+  a jawbreaker) gets a lifetime and wears off; the ledge is refilled.
 - **The boat** on the beach planet can be freed: stand by the mooring post and press `E` (or the ✋
   button) to untie it, or part the rope by force — a sustained magic pull on the boat, a ground pound
   on its seaward end, or sailing off hard while it is still moored. The rope's joint forces are read
@@ -78,8 +114,16 @@ honey, sand, jelly characters and an analytic-buoyancy sea.
   under the sea arch to the far shore of the island and back; it heels gently, rights itself, leaves
   a wake of ripples and beaches softly. *Re-moor boat* in the top bar puts it back.
 
-The splashy water, paint, honey, sand and jellies are particles; the sea around the beach planet is
-analytic buoyancy. The HUD says so too.
+The splashy water, paint, honey, sand, foam, mud, gum and jellies are particles; the sea around the beach
+planet is analytic buoyancy. The HUD says so too.
+
+![swimming in the foam with the rubber ducks](docs/screenshots/swimming-in-foam-ducks.jpg)
+
+![the mud wallow](docs/screenshots/mud-splat.jpg)
+
+![stretching gum with the wand](docs/screenshots/gum-wand-stretch.jpg)
+
+![gum blobs under the wafer ledge](docs/screenshots/gum-blobs-dripping.jpg)
 
 ## Controls
 
@@ -97,18 +141,21 @@ analytic buoyancy. The HUD says so too.
 | wheel | zoom |
 | `H` | stats (fps, physics ms, particle count, GPU pass timings, JS heap growth) |
 | `G` | debug overlay: collision outlines and gravity "up" arrows |
+| `M` | sound on / off (also the 🔊 button in the top bar) |
+| on the trampoline | land on it, hold jump (or press it as you sink in) to bounce higher each time |
 
 Touch devices get on-screen buttons (walk, jump, ground pound, magic, and a ✋ "use" button that
-appears when something is in reach). The top bar has warps to every area, dam controls, *Re-moor
-boat* and settings (frame-rate cap, physics rate, particle quality, worker
-threads, build flavour, camera turn speed, character skin).
+appears when something is in reach). The top bar has a speaker button (sound on / off), warps to every
+area, dam controls, *Re-moor boat* and settings (frame-rate cap, physics rate, particle quality, worker
+threads, build flavour, camera turn speed, character skin, volume; the sound's state, key and tuning
+are shown there too).
 
 URL parameters: `fps` (cap, 0 = display rate), `hz` (physics rate), `quality`
 (`low|medium|high|ultra`), `threads` (worker threads, 0 = single threaded), `flavour`
 (`auto|deluxe|compat`), `maxSteps`, `dpr` (device pixel ratio cap), `camTurn` (camera rotation speed
 multiplier), `skin` (`magical|witch` — the original witch design is kept as an alternate skin),
 `stats=1`, `debug=1`, `coi=0` (do not register the isolation service worker), `nopause=1` (never
-pause the particle systems of regions out of view, for measurements).
+pause the particle systems of regions out of view, for measurements), `mute=1`, `volume` (0..1).
 
 ## Build and run
 
@@ -177,7 +224,12 @@ is zero):
 | magic attractor | the cursor | attract / repel water, sand, jellies, light bodies, hanging fruit, the boat |
 | galactic pull | far out | a gentle pull back towards the middle of the cosmos |
 
-With `G` (or `?debug=1`) the overlay also draws the wind cones and the sink while they are active.
+| foam | bubble-bath planet | a fraction of the gravity and air drag (light, fluffy); under the tub's still-water line it rises instead, so it floats on the bath water |
+| mud | seasons planet | a little more than the gravity, and drag (heavy, sluggish); the wind barely moves it |
+| gum | gum planet | 1.7 times the gravity (what hangs sags and drips against its bonds); the wand grabs it with a stiff spring within 0.5 m of its tip |
+
+With `G` (or `?debug=1`) the overlay also draws the wind cones and the sink while they are active, the
+trampoline's rest line and its current dip, the tub's still-water line and the mud wallow's brim.
 
 ## Mizuha's controller
 
@@ -193,15 +245,136 @@ As a last resort, if she has input but has not moved for a second in a state whe
 could lack authority, she is nudged along the surface normal (counted; the regression sweeps expect
 it to stay at zero or near it).
 
+## Trampoline
+
+The bed is a row of 12 kinematic segments over a pit (the pit is in the collision outline; the
+planet's "walkable" surface used for warps and the checks has the bed over it). A one-dimensional
+spring-damper model gives its dip `d` under the point where Mizuha stands; the bed's shape is a soft V
+between the two ends with its tip under her, and every step each segment gets the velocity (linear and
+angular) that brings it onto that shape by the end of the step, so she stands on it with the ordinary
+ground ray and pogo joint, walks along it, and the ground velocity under her (and so her jump) is
+right. Landing hands her downward speed (from the step before the pogo caught her) to the bed; loaded,
+it is a stiff, lightly damped oscillator with her weight on it; on the way back up, past its rest
+point, she is launched straight up with the bed's speed (an absolute launch speed, `Witch.launchUp`).
+Holding jump, or pressing it while the bed is loaded, pumps the bounce: +3.6 m/s each time, capped at
+15.5 m/s so the highest bounce (~9.6 m) stays inside the planet's full-strength gravity shell (11 m);
+unpumped, the bounces die down and she ends up standing on it. A jump off a calm bed is a normal jump
+(and kicks the bed a little). Unloaded, the bed is stiffer and well damped: a short wobble back flat.
+The segments push the foam, the water and the ducks like any body.
+
+![the bed dips under her](docs/screenshots/trampoline-bed-dip.jpg)
+
+A particle membrane (spring particles anchored by wall particles) was considered and is the better
+showcase in principle, but the ground ray cast and the pogo joint only see shapes, and a fall at
+10–15 m/s moves 0.2 m per step, more than a membrane a few particles thick: she would sink through it
+or never "stand" on it. The kinematic bed is reliable and repeatable.
+
 ## Regions and pausing
 
 Each region has its own particle system (the orange and the tomato share the hub's): hub, waterfall,
-beach, dam, ember, seasons. Particles of one system only interact with each other (and with every
+beach, dam, ember, seasons, bubble bath, gum. Particles of one system only interact with each other (and with every
 body). A system whose region is far outside the camera's view for half a second is paused
 (`b2ParticleSystem_SetPaused`), and its field pass, contact hooks, uploads and draws are skipped; it
 resumes as soon as the region comes near the view. Lifetimes keep ageing while a system is paused, so
-the regions with lifetimes cope on resume: the paint faucets and the vent simply refill, and the rain
-refills its whole column at once (`onResume`). Mizuha's own region never pauses.
+the regions with lifetimes cope on resume: the paint faucets, the vent and the bath's tap simply
+refill, and the rain refills its whole column at once (`onResume`). The sound follows the same rule:
+a region's beds are silent while its system is paused. Mizuha's own region never pauses.
+
+## Sound
+
+Everything is synthesised while it plays, in an AudioWorklet (`src/audio/worklet.ts`); there are no
+samples or downloaded assets. The main thread decides what to play (`src/audio/director.ts`) and sends
+note and parameter events to the worklet.
+
+**Starting.** The `AudioContext` is created and resumed inside the first user gesture (pointer, touch
+or key, also during loading), with the usual silent one-sample buffer for iOS; until then the game is
+silent and the settings say "tap or press a key to start the sound". The context is suspended while
+the sound is muted (`M`, the 🔊 button) or the tab is hidden, so the audio thread does no work at all;
+on resuming, a panic event clears stale voices. Volume and mute are saved with the other settings.
+Output: worklet → master gain → a gentle compressor → speakers (plus a soft clip in the worklet).
+
+**Instruments** (fixed polyphony with voice stealing, everything preallocated):
+- *PWM* (8 voices): two band-limited pulse oscillators per voice, each the difference of two PolyBLEP
+  saws offset by the pulse width, the width swept by an LFO, the second detuned a few cents (chorus),
+  an exponential pitch glide, a two-pole lowpass that tracks the pitch, attack / hold / release. Used
+  for Mizuha and the magic: jumps, springboards, trampoline boings, jelly hops, bubble pops, wand
+  sparkles, the trees' little voices, the dam gate's groan.
+- *Karplus-Strong*, extended (10 voices): a hammer-like burst of lowpassed noise (shorter, brighter and
+  louder with velocity; a soft note's darker burst is boosted so it stays audible) excites a delay
+  loop with a one-pole loop filter whose brightness follows velocity, a chain of three first-order
+  allpasses for dispersion (piano-like stiffness: partials stretched sharp), a first-order allpass for
+  the fractional part of the delay (its coefficient is solved for the exact phase delay at the
+  fundamental; measured with a fine DFT peak search: within 0.25 cents from 110 to 2400 Hz) and a loop gain chosen so the
+  fundamental decays by 60 dB in the requested time whatever the loop filter takes (decay
+  stretching). Used for raindrops and drips (sparse soft plucks), fruit thunks, the rope's twang when
+  it snaps, the untie, landings that resolve to the tonic, and low stiff clusters for ground pounds and
+  meteor impacts.
+- *Noise* (12 voices): white, crackle (sparse impulses) or brown noise through a state-variable filter
+  whose cutoff sweeps exponentially, with an optional sine "thump" whose pitch drops. Footsteps (fruit
+  flesh, sand, rock, wood, grass, leaves, tile, mud, foam, shallow water, the trampoline, metal; the
+  surface comes from a per-shape tag set while building the level, else from the planet and the
+  angle), landings, splashes, swim strokes, steam, the sneeze, snores, whooshes, booms, crackle.
+- *Beds* (continuous, faded by how much of their region is in view and silent while its particle
+  system is paused): waterfall, sea, rain (by the rain particles in view), wind (the trees' blowing,
+  breathing in and sneezing), lava (rumble and bubbles), the dam's torrent (by the water's speed),
+  foam fizz (louder when she wades through it), boat wake (by the boat's speed), the magic hum at the
+  cursor, stretching gum (a narrow pulse with a jittered width, its pitch bending up with the stretch
+  of the strands in view; snapping strands pop: a PWM note on a chord tone springing down a ninth and
+  a click), and a soft ambient pad. Jawbreakers clack (a bright, stiff Karplus-Strong tick).
+
+Positional: gain falls off with the distance from the middle of the view, the pan follows the
+position across the rotated view; falling meteors' whooshes follow their meteor (voice tags). Rate
+limits per sound kind keep busy moments (rain, splashes, the waterfall's plunge pool) from spamming.
+
+**Music.** Every planet has a key: the hub C major (ionian), the waterfall D dorian, the beach G
+mixolydian, the dam A aeolian, the ember planet E phrygian, the seasons F lydian, the bubble bath
+B♭ major, the gum planet D major. Event sounds take their pitches from it: successive jumps and pumped trampoline bounces climb
+the tonic arpeggio (1, 3, 5, 8, ...), a landing after a run of hops resolves to the tonic, raindrops
+and drips are soft plucks on the pentatonic degrees (no semitone clashes), the springboard glides up
+an octave and a fifth (3:1), the rope snaps on the dominant, the untie falls a fifth to the tonic, a
+ground pound strikes the low tonic and fifth, a meteor impact a low tonic / second / fifth cluster
+(in phrygian the second is a semitone: ominous), the magic hum is the tonic and fifth with a shimmer
+of the tonic's harmonics 3–8 (the overtone series, natural seventh included), its sparkles are
+harmonics 4, 5, 6 and 8, and the pad is the tonic triad. Levels are low and melodic events are rate
+limited: there is no melody, only answers to what happens.
+
+**Temperament.** Notes that sound together or sustain are in 5-limit just intonation relative to the
+current tonic (thirds 5:4 or 6:5, fifths 3:2), so the pad and the chords are beatless. Just
+intonation has no fixed pitch set, so a key change has to choose where the new tonic lies. The new
+key is found by *pivoting on a common tone*: of the pitch classes the two scales share, one keeps its
+exact frequency, and the new tonic is that frequency divided by the tone's ratio in the new key. The
+pad crossfades between the two triads over 2.5 s, and a tone common to both (C → G keeps G, for
+example) does not move at all, so there is no audible jump. Pivoting can shift the lattice by a
+syntonic comma (81:80, 21.5 cents) per move, which a tour through many keys would accumulate (the
+comma pump), so of the possible pivots the director takes the one that keeps the new tonic closest to
+its equal-tempered position (a small preference for pivoting on a tonic or a fifth). That bounds the
+drift: over 2000 random planet-to-planet moves it never exceeded one comma (21.5 cents), and if no
+pivot keeps the tonic within 30 cents of 12-TET (a long walk that has drifted, or keys with nothing in
+common) the tonic falls back to its equal-tempered frequency. Within a key nothing is retuned, so
+sequences (arpeggios, the pad) stay pure; only the key's anchor moves, and only when she arrives on
+another planet. The orange and the tomato share a key, so walking between them retunes nothing. The
+settings panel shows the key, the tonic's frequency, the pivot used and the drift in cents.
+
+**Zero garbage.** Events are fixed records of 20 float32s. When the page is cross-origin isolated
+(the deluxe build) they go through a SharedArrayBuffer ring of 256 records with `Atomics` head and
+tail: a send is one typed-array copy and two atomic operations. Otherwise they are batched into one
+of four preallocated ArrayBuffers that is transferred to the worklet at most every 40 ms and handed
+back after reading (the message events are the only garbage, a few per second). The director keeps
+its state in typed arrays and numbers, takes positions through registers and writes notes straight
+into the engine's record; the simulation raises its events (a rope snap, a meteor impact, a jelly hop)
+by pushing into a typed-array queue (`src/audio/events.ts`) that the director drains once per frame.
+Bed parameters are only sent when they change. In the worklet, every voice, filter state and delay line
+is created in the constructor; `process()` allocates nothing.
+
+Screenshots: `docs/screenshots/bubble-planet-wide.jpg`, `trampoline-into-foam.jpg`,
+`magic-foam-ball.jpg` (the magic pulls a ball of foam, and a duck, out of the tub), `mud-wallow.jpg`,
+`settings-sound.jpg` (the sound line in the settings: channel, key, tonic, pivot, drift).
+
+**Not verified** (no device to test on): the unlock on iOS Safari (it follows the documented pattern:
+create and resume in a touch handler, play a silent buffer, keep listening until the context really
+runs), the iPhone's silent switch (Web Audio is muted by it unless the page sets an audio session; not
+done), and how the mix sounds on phone speakers. The levels were balanced numerically (each event
+rendered through the worklet in an `OfflineAudioContext` and its peak measured), not by ear.
 
 ## Performance techniques
 
@@ -256,9 +429,10 @@ weak/ambiguous gravity holds the angle.
   - particle buffers are read in place: `b2ParticleSystem_GetBufferOffsets` once after the step and
     after creating particles gives the byte offsets, the gravity pass indexes the heap views with them
     and the renderer uploads with `bufferSubData(target, 0, heapView, offset, length)`;
-  - Box2D's profile timers are off (`b2World_EnableProfiling`) while the stats are hidden; the
-    physics time is measured with one `performance.now()` around `b2World_Step`. With the stats shown
-    the HUD also prints `b2World_GetProfile`;
+  - Box2D's profile timers are off (`b2World_EnableProfiling`) while the stats are hidden (with the
+    current library they cost 12 clock reads per step, ~0.45 KB of garbage per frame in deluxe); the
+    physics time is measured with one `performance.now()` around `b2World_Step`. They are switched on
+    only while the stats are shown (`H`), when the HUD also prints `b2World_GetProfile`;
 - the wasm heap is pre-grown at startup (a 96 MB malloc/free) and every particle system is created
   with its final `maxCount`, so nothing grows the heap during play (the stats show the growth count);
 - the new planets keep their state in typed arrays (meteor state machine and trails, tree moods, fruit,
@@ -266,20 +440,31 @@ weak/ambiguous gravity holds the angle.
   particle pass; per-step chance draws use an integer generator (a double result of a call that is
   not inlined would be boxed).
 
-Measured with Chromium's sampling heap profiler (including objects already collected), 30 s of
-steady state after a 40–60 s warm-up: **~0.75–0.8 KB of JS garbage per frame** from the game (compat
-at the hub: 745 B, compat on the seasons planet: 789 B; deluxe at the hub: 781 B), up from
-~0.4–0.5 KB before this round's planets (the meteor events, the rain's `Math.random()` jitter and the
-fruit's wind calls account for most of the difference). What is left is the game's own code in V8's
-baseline tiers (impact puffs, jelly events, `Math.random()` results, the effects).
+Measured with Chromium's sampling heap profiler (including objects already collected), 25 s of
+steady state after a 40 s warm-up, the sound running (`node tools/checks/measure.mjs <url> <areas>
+--garbage`), bytes per frame:
 
-On top of that, the threaded build's `b2World_Step` produces garbage of its own while the main thread
-waits for the workers: Emscripten's wait reads `performance.now()` through JS, a boxed number per
-read. It depends on which particle systems run: at the hub (hub, waterfall and beach systems) it
-measured ~0.2 KB per frame; with the seasons system also running, ~21 KB; on the seasons planet
-(hub, beach, dam, seasons) 12–20 KB, ~0.3 KB with the beach system paused, but still ~11 KB with the
-seasons system paused instead. The compat build has none of it. (See the report
-of this round for a minimal repro.)
+| area | deluxe: game / everything | compat: game / everything |
+|---|---|---|
+| orange (hub) | 564 / 735 | 571 / 742 |
+| seasons planet | 517 / 673 | 534 / 717 |
+| bubble-bath planet | 259 / 434 | 257 / 434 |
+| gum planet | 496 / 687 | 484 / 666 |
+
+"Game" is what the sampled stacks attribute to the game's bundle; "everything" adds the box2d3-wasm
+glue (65–75 B: embind handles) and the browser's own. So **~0.45–0.75 KB per frame in all**, sound
+included (down from ~0.75–0.8 KB for the game alone last round; the committed version measured
+656 / 817 at the hub and 449 / 599 on the seasons planet in compat this session). The library's
+threaded step no longer allocates while the main thread waits for the workers: on the seasons planet
+in deluxe that was 12–20 KB per frame last round and is now 64 B (all of the glue's share). What is
+left of the game's is its code in V8's baseline tiers: the rain emitters' `Math.random()` (~0.2 KB on
+the seasons planet), meteor impact puffs, the jawbreakers' loop on the gum planet (~0.13 KB while
+balls are out), the effects. Two things found this round: functions that run only now and then never
+leave the baseline tiers, where every double is a heap number (the sound's bed update ran 10 times a
+second and cost ~0.13 KB per frame; run every frame it is optimised and costs nothing), and a field
+first stored as a small integer and later as a fraction changes its representation, which
+deoptimises the code using it (Mizuha's mud / foam / gum fields made her controller cost ~0.6 KB per
+frame on the gum planet until they were initialised as fractions).
 
 **Threads**: the `deluxe` build runs Box2D (and the particle solver) on a `TaskSystem`; the default
 worker count is `min(4, hardwareConcurrency / 2)` (see *Measurements*), switchable in Settings or with
@@ -297,25 +482,43 @@ Fresnel rim and a sun glint fixed in the world, foam/spray from speed and partic
 with subsurface glow and a thick rim, vignette; then additive mist and sparkles. Character art is
 vector-drawn with Canvas2D into an atlas at load time. DPR is capped (default 2).
 
+Foam, mud and gum are "opaque matter": the splat flags them into the foam target's spare blue channel, and
+where they make up enough of a pixel's particles the composite shades them opaque instead of as
+water. Which of the two it is comes from the brightness of the mean particle colour (white foam, brown
+mud), so foam over bath water and mud under rain blend naturally. Foam: a puffy edge, soft shading,
+a world-anchored froth of small bubbles (two cell layers) with thin-film rims and glints. Mud: grit,
+darker where thick, a wet specular sheen. Gum (told apart by its saturated colour): glossy candy with
+a soft inner glow. Soap bubbles are sprites with a thin-film rim, gum strands thin quads over the
+fluid pass. No extra render targets or passes.
+
 ## Measurements
 
 Chromium (headless Microsoft Edge, ANGLE/Metal) on an Apple M3 Pro, 1272×716 canvas, quality
-`high`, 60 Hz physics, 60 fps cap, 15 s per area after a 7 s warm-up. "Running" counts the particles
-of the systems not paused (the region the camera is at and the ones in view of it):
+`high`, 60 Hz physics, 60 fps cap, 15 s per area after a 7 s warm-up, the sound running
+(`node tools/checks/measure.mjs`, this round with the library's gum and adhesion build). "Running"
+counts the particles of the systems not paused (the region the camera is at and the ones in view of
+it; at the dam the wide view now keeps the waterfall's system running too):
 
 | area | running particles | deluxe, 4 workers: `b2World_Step` (p95) | compat: `b2World_Step` (p95) |
 |---|---|---|---|
-| orange (hub) | 14.7k | 4.4 ms (4.9) | 8.5 ms (8.9) |
-| waterfall | 12.3k | 3.4 ms (4.2) | 7.0 ms (7.2) |
-| beach | 6.0k | 3.9 ms (4.5) | 5.8 ms (6.2) |
-| dam | 8.6k | 5.7 ms (6.7) | 11.1 ms (12.2) |
-| ember planet | 16.0k | 3.7 ms (4.5) | 8.9 ms (9.7) |
-| seasons planet | 10.2k | 4.9 ms (5.3) | 7.3 ms (7.7) |
-| everything running (`?nopause=1`) | 22.0k | 6.5 ms (6.7) | 14.1 ms (15.1) |
+| orange (hub) | 14.7k | 4.4 ms (4.7) | 8.5 ms (8.9) |
+| waterfall | 12.8k | 4.1 ms (4.4) | 7.5 ms (8.1) |
+| beach | 6.4k | 4.0 ms (4.7) | 5.6 ms (6.2) |
+| dam | 20.1k | 5.9 ms (6.7) | 12.6 ms (13.4) |
+| ember planet | 16.0k | 3.8 ms (4.3) | 8.6 ms (9.0) |
+| seasons planet (mud included) | 10.6k | 4.7 ms (5.1) | 7.2 ms (7.5) |
+| bubble-bath planet | 1.5k | 2.0 ms (2.2) | 2.0 ms (2.2) |
+| gum planet (~2k particles, ~1–2k bonds) | 2.0k | 2.9 ms (3.6) | 2.9 ms (3.6) |
+| everything running (`?nopause=1`) | 24.4k | 8.0 ms (8.5) | 15.6 ms (16.8) |
 
-Every row ran at 60 fps (59.1 fps for compat with everything running). The gravity/field pass
-(JS, all running systems) took 0.5–1.4 ms per step, the render CPU 0.15–0.25 ms per frame, the GPU timer
-queries 4–7 ms per frame for all passes (headless, timer queries), and the wasm heap never grew after the startup reservation.
+Every row ran at 60 fps except compat with everything running (24.4k particles, 2.4k more than last
+round): its step plus the field pass no longer fit in a 60 Hz frame and it fell to 19 fps
+(`maxSteps` catch-up); with the systems paused as usual (any real view) compat stays at 60 fps. On
+the two new planets the step is small and threads do not help: the gum's bond stages and the
+adhesion apply are serial (and the systems are small), and the bubble bath is ~1.5k particles. The
+gravity/field pass (JS, all running systems) took 0.3–1.4 ms per step (1.7–1.8 ms with everything
+running), the render CPU 0.13–0.38 ms per frame (most on the bubble planet: the soap bubbles), and
+the wasm heap never grew after the startup reservation.
 
 Older measurements of the original scene (one particle system, ~19.3k particles):
 
@@ -363,7 +566,10 @@ lot more CPU, hence the default. With the loop paused (or the tab hidden) the wh
 ## box2d3-wasm features used
 
 Particles (LiquidFun for v3): water, tensile, viscous, powder, colour mixing and elastic particles,
-solid particle groups, lifetimes with destroy-by-age, several systems in one world,
+solid particle groups, lifetimes with destroy-by-age, several systems in one world (with their own
+density: the bubble bath's is light), gum (`b2_gumParticle`: plastic bonds that break and re-form,
+`gumStrength`, `gumBreakStretch`, `gumPlasticity`, the bonds read in place for drawing) and adhesion
+(`b2_adhesiveParticle`, `adhesionStrength` per system: the gum and the mud),
 `b2ParticleSystem_SetPaused`, `b2ParticleSystem_GetBufferOffsets` (positions, velocities, colours,
 weights, and after the step the particle contacts and particle–body contacts), `SetParticleFlags`,
 `SetParticleLifetime`, `DestroyParticle`, `CreateParticleFrom`, group state and impulses
@@ -373,7 +579,8 @@ see-saw), `b2Joint_GetConstraintForceInto` (the mooring rope's tension), `b2Dest
 `b2Body_SetType` (fruit hang kinematic until knocked down), `b2Body_Enable/Disable` (the meteor pool),
 `b2Shape_SetCircle` (shrinking meteors), `b2Shape_ApplyBuoyancyWithGravityFrom`,
 `b2Shape_ApplyWindFrom`, `b2World_CastRayClosestFrom`, `BodyStateBuffer`, `b2World_EnableProfiling`,
-the threaded `TaskSystem`.
+the threaded `TaskSystem`, kinematic bodies driven by velocity every step (the trampoline's bed) and
+the particle–body contacts of the step for splash sounds (particles moving fast into a body).
 
 ## Tools
 
@@ -384,16 +591,31 @@ the threaded `TaskSystem`.
     hold left and right; where she moves less than 1 m, try a jump, the other way and a pound; a
     *trap* is a spot where nothing moves her (add `?planets=ocean` to the URL for the beach planet
     alone: its shoreline, the sea surface, mid water and just above the sea floor, at varied wave
-    phases, alternating the two skins). Result this round: 0 traps in 1006 tests, the last-resort
-    unstick never fired; the committed version before the fix had 7 traps on the beach planet's hill.
+    phases, alternating the two skins). The sweep now runs the particle system of the planet under
+    test (the stopped frame loop never culls them): the gum, the mud and the foam act on her. Result
+    this round: 0 traps in 1218 tests on all nine planets (106 each, 370 on the beach planet); the
+    last-resort unstick fired twice, both in the mud on the seasons planet; walking through the gum
+    puddles from either side and after standing in them for 5 s she always moves 5 m or more in 3 s.
+    (Round 2: 0 traps in 1006 tests; the committed version before that round's fix had 7 traps on the
+    beach planet's hill.)
   - `jumps` — standing, left and right jumps from every 0.2 rad of every planet; reports those that
     end on another planet (only the springboards and the tomato's stalk should do that). Result this
-    round: none on the beach, dam, waterfall, ember and seasons planets; on the orange and the tomato
-    only running jumps towards the tomato's stalk (the launch point) cross over. Mizuha's own gravity
+    round: none on the beach, dam, waterfall, ember, seasons, bubble-bath (the trampoline included:
+    unpumped bounces die down) and gum planets; on the orange and the tomato only running jumps
+    towards the tomato's stalk (the launch point) cross over (6 of 78 and 12 of 84). Mizuha's own gravity
     samples favour the planet she last stood on by 2.6 m (hysteresis), so a jump under the tomato's
     body no longer hands her over.
-  - `pads` — every springboard route, both ways.
+  - `pads` — every springboard route, both ways (the tomato ↔ bubble-bath and tomato ↔ gum routes
+    included). Result: all 14 land where they should, except that the ember planet → orange flight
+    overshot onto the beach planet in one of three runs (the check starts from whatever state the
+    running game is in, so it is not fully deterministic there; possibly a meteor's shove; the
+    committed version landed on the orange in its one run).
   - `boat` — mooring rope tension, snapping by each method, untying, a voyage, re-mooring.
+- `tools/checks/measure.mjs` — per area: `b2World_Step` mean and p95, the field pass, render CPU, fps
+  and the running particles (`node tools/checks/measure.mjs <url> [areas]`), or with `--garbage` the
+  JS garbage per frame from the sampling heap profiler (collected objects included), split into the
+  game's own code, the box2d3-wasm glue and everything, with the top allocation sites. It clicks the
+  canvas first, so the sound is running during the measurement.
 
 - `tools/trace-outline.mjs` traces each planet image's alpha outline (PNG decode on `node:zlib`,
   marching squares with a transparent pad, Douglas–Peucker at ≤1% of the radius, a circle fit for
@@ -405,6 +627,25 @@ the threaded `TaskSystem`.
 - `Renderer.skip` (bit mask, see `renderer.ts`) disables passes for profiling; `globalThis.game` and
   `globalThis.clock` are exposed for console experiments.
 
+## Adding a planet
+
+The bubble-bath and gum planets are the templates:
+1. `src/level/level.ts`: its data (`LEVEL.<name>`: position, radius, gravity, features), its springboard
+   routes in `LAUNCH_PADS` (both ways), a `WARPS` entry, the names in `PlanetName` and `RegionName`,
+   particle budgets in `LEVEL.budget`.
+2. `src/level/build<Name>.ts`: terrain (outline chain, meshes), gravity source, atmosphere, bodies,
+   particle groups and emitters, returning an info object; called from `buildLevel` (`build.ts`), which
+   adds the planet to `planets` (the pads then build themselves). Tag shapes with `physics.surfaceTag`
+   for the footsteps.
+3. `src/game.ts`: its particle system in `systems` (region centre and radius; pausing, rendering, the
+   field pass and the HUD pick it up from there), its behaviour object stepped in `step()` and drawn in
+   `drawWorld` / `drawOverlay` / `drawFields` (debug).
+4. Sound: its key in `PLANET_KEYS` (`src/audio/music.ts`; a neighbour on the circle of fifths keeps
+   the pivots short), events pushed into `sfx` from its behaviour, and a bed in the director if it has
+   an ambience.
+5. The checks pick the new planet up from `game.level.planets` and `game.level.pads` (and run the
+   particle system of the planet's region while they test it: `regionOn` in `tools/checks/lib.js`).
+
 ## Layout
 
 ```
@@ -415,11 +656,17 @@ src/camera.ts          camera springs
 src/input.ts, hud.ts   input and DOM HUD
 src/jellies.ts         jelly characters
 src/volcano.ts         ember planet: meteor shower state machine, lava, steam, obsidian
-src/weather.ts         seasons planet: tree characters, wind and sink fields, rain, fruit, leaves
+src/weather.ts         seasons planet: tree characters, wind and sink fields, rain, fruit, leaves, muddy rain
+src/bubble.ts          bubble-bath planet: trampoline model and bed, tub upkeep, soap bubbles
+src/gum.ts             gum planet: ledge blobs, jawbreakers, stray gum, strands, creak / snap measures
+src/audio/             sound: engine (context, unlock, event channel), worklet (the synth), director
+                       (game -> notes, beds, placement), music (keys, just intonation, pivots), events
 src/boat.ts            mooring rope tension and snapping, untie, sailing, re-mooring
 src/level/level.ts     the level as data
 src/level/build.ts     builds bodies, particles, fields and meshes from it
-src/level/buildWorlds.ts  the ember and seasons planets' terrain, trees, pools and emitters
+src/level/buildWorlds.ts  the ember and seasons planets' terrain, trees, pools, mud and emitters
+src/level/buildBubble.ts  the bubble-bath planet: tiles, tub, tap, trampoline pit and bed, ducks
+src/level/buildGum.ts     the gum planet: candy terrain, puddles, wafer ledge, gumball machine
 src/physics/*          box2d loader, world/bodies, gravity fields, particles, character, wasm memory access
 src/render/*           renderer passes, batches, shaders, art atlas, character animation, effects
 tools/, scripts/       outline tracer, vendor copy

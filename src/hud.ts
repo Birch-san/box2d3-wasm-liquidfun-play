@@ -34,6 +34,8 @@ export class Hud {
   private lastHeap = 0;
   private heapRate = 0;
   private toastTimer = 0;
+  private readonly speaker: HTMLButtonElement;
+  private readonly soundInfo: HTMLParagraphElement;
 
   constructor(root: HTMLElement, private readonly game: Game) {
     const s = game.settings;
@@ -41,12 +43,16 @@ export class Hud {
     hint.innerHTML =
       '<b>A/D</b> or <b>←/→</b> walk · <b>Space</b> jump · <b>S</b>/<b>↓</b> ground pound · jump on a springboard to fly to another planet (hold jump to steer)<br>' +
       '<b>Hold mouse</b>: attract water (magic) · <b>right / shift</b>: repel · <b>F</b>: conjure water · ' +
-      '<b>E</b>: dam lever, untie the boat · on the boat <b>A/D</b> sail · <b>R</b>: refill dam · <b>wheel</b>: zoom · <b>H</b>: stats · <b>G</b>: collision + gravity overlay';
+      '<b>E</b>: dam lever, untie the boat · on the boat <b>A/D</b> sail · <b>R</b>: refill dam · <b>wheel</b>: zoom · <b>H</b>: stats · <b>G</b>: collision + gravity overlay · <b>M</b>: sound on/off';
     const note = el('div', 'hud note', root);
-    note.textContent = 'Splashy water, sand, honey and jellies are particles (LiquidFun for Box2D v3); ' +
+    note.textContent = 'Splashy water, sand, honey, foam, mud and jellies are particles (LiquidFun for Box2D v3); ' +
       'the sea around the beach planet is analytic buoyancy (b2Shape_ApplyBuoyancy).';
 
     const bar = el('div', 'hud bar', root);
+    // the speaker: sound on / off (a tap also starts the sound on iOS: it is a user gesture)
+    this.speaker = el('button', 'speaker', bar, s.muted ? '🔇' : '🔊');
+    this.speaker.title = 'Sound on / off (M)';
+    this.speaker.addEventListener('click', () => this.toggleMute());
     for (const w of WARPS) {
       const b = el('button', '', bar, w.label);
       b.title = `Visit ${w.label}`;
@@ -70,6 +76,8 @@ export class Hud {
     this.statsVisible = s.stats;
     this.stats.style.display = this.statsVisible ? '' : 'none';
     game.renderer.timers.enabled = this.statsVisible;
+    // Box2D's profile (12 clock reads per step: garbage) only while the stats are shown
+    game.physics.setProfiling(this.statsVisible);
 
     this.settingsPanel = el('div', 'hud settings', root);
     const row = (label: string, input: HTMLElement) => {
@@ -126,6 +134,12 @@ export class Hud {
       game.witchAnim.skin = s.skin;
       saveSettings(s);
     }));
+    row('Volume', select([['0.25', '25%'], ['0.45', '45%'], ['0.7', '70%'], ['1', '100%']],
+      String([0.25, 0.45, 0.7, 1].reduce((a, b) => Math.abs(b - s.volume) < Math.abs(a - s.volume) ? b : a)), (v) => {
+        s.volume = Number(v);
+        game.sound.engine.setVolume(s.volume);
+        saveSettings(s);
+      }));
     const dbg = el('input', '');
     dbg.type = 'checkbox';
     dbg.checked = s.debug;
@@ -140,6 +154,7 @@ export class Hud {
     info.textContent = `Box2D build: ${L.flavour} (${L.reason}), ${L.threads ? `${L.threads} worker threads` : 'single threaded'}. ` +
       `Cross-origin isolated: ${L.isolated ? 'yes' : 'no'}.`;
     void loadSettings;
+    this.soundInfo = el('p', 'small', this.settingsPanel);
 
     this.toast = el('div', 'hud toast', root);
     this.prompt = el('div', 'hud prompt', root);
@@ -168,6 +183,14 @@ export class Hud {
     this.prompt.textContent = text;
     this.prompt.style.display = text ? '' : 'none';
     if (this.useButton) this.useButton.style.display = text && text.includes('E') ? '' : 'none';
+  }
+
+  toggleMute(): void {
+    const s = this.game.settings;
+    s.muted = !s.muted;
+    this.game.sound.engine.setMuted(s.muted);
+    this.speaker.textContent = s.muted ? '🔇' : '🔊';
+    saveSettings(s);
   }
 
   toggleStats(): void {
@@ -215,6 +238,13 @@ export class Hud {
     this.acc = 0;
     this.fps = (g.frames - this.lastFrames) / span;
     this.lastFrames = g.frames;
+    if (this.settingsPanel.classList.contains('open')) {
+      const e = g.sound.engine, m = g.sound.music;
+      const text = `Sound: ${g.settings.muted ? 'muted' : e.status || (e.live ? 'on' : 'starting…')}` +
+        (e.live ? ` · ${e.shared ? 'shared ring' : 'message batches'} · key ${m.current} (tonic ${m.tonicHz.toFixed(1)} Hz, ` +
+          `${m.lastPivot >= 0 ? 'pivot ' + m.lastPivot : '12-TET'}, ${m.drift.toFixed(1)} c)` : '');
+      if (this.soundInfo.textContent !== text) this.soundInfo.textContent = text;
+    }
     const steps = g.physics.stats.steps;
     this.sps = (steps - this.lastSteps) / span;
     this.lastSteps = steps;

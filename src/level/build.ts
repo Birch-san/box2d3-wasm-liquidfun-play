@@ -8,9 +8,11 @@ import { bump, radialOutline, weld, type Pt } from './geometry';
 import { BodyKind, CAT_PROP, CAT_TERRAIN, type BodyRec, type Physics } from '../physics/physics';
 import type { Particles } from '../physics/particles';
 import { MeshBuilder, hex, mix, shade, type RGBA } from '../render/mesh';
-import { MAT_GOO, MAT_JELLY0, MAT_PAINT, MAT_SAND, MAT_WATER } from '../physics/materials';
+import { MAT_GOO, MAT_JELLY0, MAT_PAINT, MAT_SAND, MAT_WATER, Surface } from '../physics/materials';
 import { rng, TAU } from '../math';
 import { buildVolcano, buildWeather, type VolcanoInfo, type WeatherInfo } from './buildWorlds';
+import { buildBubble, type BubbleInfo } from './buildBubble';
+import { buildGum, type GumInfo } from './buildGum';
 
 export interface PlanetInfo {
   name: PlanetName;
@@ -108,6 +110,8 @@ export interface Level {
   revolute: (a: BodyRec, b: BodyRec, x: number, y: number) => b2JointId;
   volcano: VolcanoInfo;
   weather: WeatherInfo;
+  bubble: BubbleInfo;
+  gum: GumInfo;
   staticMesh: MeshBuilder;
   /** drawn after the bodies (front decorations) */
   frontMesh: MeshBuilder;
@@ -527,7 +531,9 @@ export function buildLevel(physics: Physics, systems: Record<RegionName, Particl
       const lip = chairPts([-0.8, 0.45, -0.68, 0.45, -0.68, 0.75, -0.8, 0.72]);
       const back = chairPts([0.4, 0.5, 0.55, 0.5, 1.05, 1.35, 0.92, 1.38]);
       const legs = [chairPts([-0.65, -0.1, -0.55, -0.1, -0.55, 0.45, -0.65, 0.45]), chairPts([0.3, -0.1, 0.4, -0.1, 0.4, 0.52, 0.3, 0.52])];
+      physics.surfaceTag = Surface.Wood;
       for (const q of [seat, back, lip]) physics.addPolygon(ground, q, { category: CAT_TERRAIN, friction: 0.9 });
+      physics.surfaceTag = Surface.Unset;
       staticMesh.polygon(lip, hex(0xd94f4f));
       for (const q of legs) frontMesh.polygon(q, C.woodDark);
       staticMesh.polygon(seat, hex(0xff6b6b));
@@ -597,7 +603,9 @@ export function buildLevel(physics: Physics, systems: Record<RegionName, Particl
     // mooring post on the plateau edge, boat + rope
     const postT = O.post.angle;
     const postBase = oceanSurface(postT);
+    physics.surfaceTag = Surface.Wood;
     solidQuad(ocean, postT, postBase - 0.6, -0.18, 0.18, 0, 2.2, C.wood, C.woodLight);
+    physics.surfaceTag = Surface.Unset;
     const [postX, postY] = polar(ocean, postT, postBase - 0.6 + 2.0);
 
     const boatT = O.boat.angle;
@@ -759,6 +767,7 @@ export function buildLevel(physics: Physics, systems: Record<RegionName, Particl
     const t0 = D.angle;
     const halfW = D.width / 2;
     const rb = minSurface(dam, t0, halfW + D.wall + 1) - 0.25;
+    physics.surfaceTag = Surface.Rock;
     solidQuad(dam, t0, rb, -halfW - D.wall, halfW + D.wall + 0.2, -0.6, 0.35, C.stoneDark, C.stoneTop);
     solidQuad(dam, t0, rb, -halfW - D.wall, -halfW, 0.35, D.height, C.stone, C.stoneTop);
     // gate
@@ -784,7 +793,9 @@ export function buildLevel(physics: Physics, systems: Record<RegionName, Particl
     // lever beside the gate
     const leverTheta = t0 + (halfW + D.wall + 1.6) / rb;
     const lever = polar(dam, leverTheta, damSurface(leverTheta) + 0.9);
+    physics.surfaceTag = Surface.Metal;
     solidQuad(dam, leverTheta, damSurface(leverTheta) - 0.4, -0.25, 0.25, 0, 0.55, C.metalDark, C.metal);
+    physics.surfaceTag = Surface.Unset;
     // water
     const box = arcQuad(dam, t0, rb, -halfW + 0.05, halfW - 0.05, 0.4, D.height - 0.25);
     const fill = systems.dam.fillPolygon(box, budget(LEVEL.budget.dam));
@@ -808,6 +819,7 @@ export function buildLevel(physics: Physics, systems: Record<RegionName, Particl
     const outerR = orange.surface(st + (totalHalf - stepW / 2) / surfR);
     const rb = Math.min(outerL, outerR);
     const platH = Math.max(outerL, outerR) - rb + (steps + 1) * stepH;
+    physics.surfaceTag = Surface.Rock;
     for (const [side, outer] of [[-1, outerL], [1, outerR]] as const) {
       const riser = (platH - (outer - rb)) / (steps + 1);
       for (let i = 0; i < steps; i++) {
@@ -862,6 +874,7 @@ export function buildLevel(physics: Physics, systems: Record<RegionName, Particl
     const pt = F.paintAngle;
     const halfB = 2.3, wallH = 0.85;
     const prb = minSurface(orange, pt, halfB + 2.5) - 0.15;
+    physics.surfaceTag = Surface.Tile;
     solidQuad(orange, pt, prb, -halfB - 0.35, halfB + 0.35, -0.9, 0.15, C.ceramicDark, C.ceramic);
     // walls with ramps on the outside, so the witch can walk over (and through the paint)
     solidPoly(orange, pt, prb, [-halfB - 2.1, -0.6, -halfB + 1.0, -0.6, -halfB + 1.0, 0.15, -halfB, wallH, -halfB - 0.35, wallH], C.ceramic);
@@ -896,6 +909,7 @@ export function buildLevel(physics: Physics, systems: Record<RegionName, Particl
     solidQuad(orange, ht, hrb, -2.9, 2.9, -0.9, 0.1, shade(C.honeyPot, 0.7), C.honeyPot);
     solidPoly(orange, ht, hrb, [-4.4, -0.6, -1.6, -0.6, -1.6, 0.1, -2.5, 0.75, -2.8, 0.75], C.honeyPot);
     solidPoly(orange, ht, hrb, [1.6, -0.6, 4.4, -0.6, 2.8, 0.75, 2.5, 0.75, 1.6, 0.1], C.honeyPot);
+    physics.surfaceTag = Surface.Unset;
     const honeyBox = arcQuad(orange, ht, hrb, -2.45, 2.45, 0.17, 0.95);
     systems.hub.createGroup(systems.hub.fillPolygon(honeyBox, budget(LEVEL.budget.honey)), {
       flags: flags.b2_viscousParticle | flags.b2_tensileParticle, color: [255, 170, 30], material: MAT_GOO,
@@ -904,10 +918,13 @@ export function buildLevel(physics: Physics, systems: Record<RegionName, Particl
     // see-saw (on the tomato, out of the way of laps around the orange): a plank on a revolute joint
     const sst = LEVEL.tomato.seesawAngle;
     const srb = minSurface(tomato, sst, 3) - 0.2;
+    physics.surfaceTag = Surface.Rock;
     solidQuad(tomato, sst, srb, -0.3, 0.3, -0.5, 0.55, C.stoneDark, C.stone);
+    physics.surfaceTag = Surface.Wood;
     const [sx2, sy2] = polar(tomato, sst, srb + 0.7);
     const plank = physics.addBody({ kind: BodyKind.Dynamic, x: sx2, y: sy2, angle: sst - Math.PI / 2, name: 'seesaw', angularDamping: 0.2 });
     physics.addBox(plank, 2.8, 0.12, 0, 0, 0, { density: 1.0, friction: 0.9 });
+    physics.surfaceTag = Surface.Unset;
     const pm = new MeshBuilder();
     pm.box(0, 0, 2.8, 0.12, 0, C.woodLight);
     pm.box(0, -0.06, 2.8, 0.05, 0, C.wood);
@@ -927,17 +944,21 @@ export function buildLevel(physics: Physics, systems: Record<RegionName, Particl
 
   // ----------------------------------------------------------------------------- ember and seasons planets
   const worldCtx = {
-    physics, systems: { volcano: systems.volcano, weather: systems.weather }, staticMesh, frontMesh, atmospheres,
+    physics, systems: { volcano: systems.volcano, weather: systems.weather, bubble: systems.bubble, gum: systems.gum }, staticMesh, frontMesh, atmospheres,
     debugOutlines, budget, qualityScale,
   };
   const volcanoInfo = buildVolcano(worldCtx);
   const weatherInfo = buildWeather(worldCtx);
+  const bubbleInfo = buildBubble(worldCtx);
+  const gumInfo = buildGum(worldCtx);
+  level.gum = gumInfo;
   level.volcano = volcanoInfo;
   level.weather = weatherInfo;
+  level.bubble = bubbleInfo;
 
   // ----------------------------------------------------------------------------- launch pads
   const planets: Record<PlanetName, PlanetInfo> = {
-    orange, tomato, escher, ocean, dam, volcano: volcanoInfo.planet, weather: weatherInfo.planet,
+    orange, tomato, escher, ocean, dam, volcano: volcanoInfo.planet, weather: weatherInfo.planet, bubble: bubbleInfo.planet, gum: gumInfo.planet,
   };
   const pads: LaunchPad[] = [];
   for (const def of LAUNCH_PADS) {

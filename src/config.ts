@@ -28,6 +28,10 @@ export interface Settings {
   debug: boolean;
   /** never pause the particle systems of regions out of view (for measurements: ?nopause=1) */
   noPause: boolean;
+  /** sound off (M, or the speaker button) */
+  muted: boolean;
+  /** master volume 0..1 */
+  volume: number;
 }
 
 export const QUALITY_SCALE: Record<Quality, number> = {
@@ -60,6 +64,8 @@ const defaults = (): Settings => ({
   camTurn: 1,
   skin: 'magical',
   noPause: false,
+  muted: false,
+  volume: 0.7,
 });
 
 function num(value: string | null, fallback: number, min: number, max: number): number {
@@ -92,6 +98,8 @@ export function loadSettings(): Settings {
   if (skin === 'witch' || skin === 'magical') s.skin = skin;
   if (p.has('debug')) s.debug = p.get('debug') !== '0';
   s.noPause = p.has('nopause') && p.get('nopause') !== '0';
+  if (p.has('mute')) s.muted = p.get('mute') !== '0';
+  s.volume = num(p.get('volume'), s.volume, 0, 1);
   return s;
 }
 

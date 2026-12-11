@@ -16,6 +16,7 @@ import { clock, wrapAngle } from './math';
 import type { SpriteBatch } from './render/batches';
 import type { Atlas, Part } from './render/art';
 import type { Sparkles } from './render/effects';
+import { Sfx, sfx } from './audio/events';
 
 const enum F {
   X = 0, Y, VX, VY, UPX, UPY, ANGLE, SX, SY, HOP_TIMER, GROUNDED, BLINK, MOOD, MOOD_T, EYE_X, EYE_Y,
@@ -108,6 +109,13 @@ export class Jellies {
       // grounded heuristic: slow along up, low speed, and not floating
       const inSea = floating;
       const grounded = !inSea && Math.abs(vn) < 0.5 && speed < 1.2 && g > 2;
+      // a landing after a proper hop or a fall: squish
+      if (grounded && st[o + F.GROUNDED] === 0 && st[o + F.AIR] > 0.2) {
+        sfx.a[0] = x;
+        sfx.a[1] = y;
+        sfx.a[2] = Math.min(1, st[o + F.AIR]);
+        sfx.push(Sfx.JellySquish);
+      }
       st[o + F.GROUNDED] = grounded ? st[o + F.GROUNDED] + dt : 0;
       st[o + F.AIR] = !grounded && Math.abs(vn) > 1.5 ? st[o + F.AIR] + dt : 0;
       st[o + F.SPEED] = speed;
@@ -170,6 +178,11 @@ export class Jellies {
       this.physics.r[0] = m * (tx * dir * 1.7 + ux * 4.6);
       this.physics.r[1] = m * (ty * dir * 1.7 + uy * 4.6);
       this.impulse(k);
+      sfx.a[0] = x;
+      sfx.a[1] = y;
+      sfx.a[2] = 1;
+      sfx.a[3] = k;
+      sfx.push(Sfx.JellyHop);
     } else if (st[o + F.IN_SEA] > 0 && Math.random() < 0.5) {
       // paddle a little
       const dir = Math.random() < 0.5 ? -1 : 1;

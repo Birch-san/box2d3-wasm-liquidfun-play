@@ -22,7 +22,7 @@
 // counts, all in one tight loop over the zero-copy position/velocity/colour views.
 
 import { clock } from '../math';
-import { MAT_GOO, MAT_JELLY0, MAT_JELLY_COUNT, MAT_LAVA, MAT_SAND, isWaterLike } from './materials';
+import { MAT_FOAM, MAT_GOO, MAT_GUM, MAT_JELLY0, MAT_JELLY_COUNT, MAT_LAVA, MAT_MUD, MAT_SAND, isWaterLike } from './materials';
 
 // layout of one source in the flat array
 const CX = 0, CY = 1, R = 2, AX = 3, AY = 4, BX = 5, BY = 6, CR = 7, SMOOTH = 8, G0 = 9, INNER = 10, OUTER = 11,
@@ -118,6 +118,19 @@ export class GravityField {
 
   /** lava particles near the probe in the last pass (Mizuha gets bounced out of lava) */
   probeLava = 0;
+  /** mud and foam particles near the probe in the last pass (foam also counts in probeCount) */
+  probeMud = 0;
+  probeFoam = 0;
+  /** gum particles near the probe in the last pass */
+  probeGum = 0;
+  private gumAcc = 0;
+  private mudAcc = 0;
+  private foamAcc = 0;
+  /**
+   * The bubble bath: foam under its still-water line rises (buoyant), above it it is light. Planet
+   * centre x, y, water line radius, cos of the tub's half angle, tub direction x, y, active (0 / 1).
+   */
+  readonly bath = new Float64Array(7);
   private pcAcc = 0;
   private pvxAcc = 0;
   private pvyAcc = 0;
@@ -326,6 +339,9 @@ export class GravityField {
     this.pvxAcc = 0;
     this.pvyAcc = 0;
     this.lavaAcc = 0;
+    this.mudAcc = 0;
+    this.foamAcc = 0;
+    this.gumAcc = 0;
     this.particlePassMs = 0;
   }
 
@@ -336,6 +352,9 @@ export class GravityField {
     this.probeVx = pc > 0 ? this.pvxAcc / pc : 0;
     this.probeVy = pc > 0 ? this.pvyAcc / pc : 0;
     this.probeLava = this.lavaAcc;
+    this.probeMud = this.mudAcc;
+    this.probeFoam = this.foamAcc;
+    this.probeGum = this.gumAcc;
   }
 
   /**
@@ -384,7 +403,10 @@ export class GravityField {
     let lc = 0;
     const mMode = mouse.mode, mx = mouse.x, my = mouse.y, mR = mouse.radius, mR2 = mR * mR, mS = mouse.strength;
     const px0 = this.probe[0], py0 = this.probe[1], pr2 = this.probe[2];
-    let pc = 0, pvx = 0, pvy = 0;
+    let pc = 0, pvx = 0, pvy = 0, mc = 0, fc = 0, gc = 0;
+    const bath = this.bath;
+    const bathOn = bath[6] > 0, bcx = bath[0], bcy = bath[1], bLevel2 = bath[2] * bath[2], bCos = bath[3],
+      bdx = bath[4], bdy = bath[5];
 
     for (let i = 0; i < count; i++) {
       const i2 = i + i;
@@ -498,6 +520,32 @@ export class GravityField {
         gy -= y * g;
       }
 
+      if (mat === MAT_FOAM) {
+        // foam is light (a fraction of the gravity) and slowed by the air; under the bath's still-water
+        // line it rises instead, so it floats on the bath water as a layer
+        let k = 0.3;
+        if (bathOn) {
+          const bx = x - bcx, by = y - bcy;
+          const br2 = bx * bx + by * by;
+          if (br2 < bLevel2 && (bx * bdx + by * bdy) > bCos * Math.sqrt(br2)) {
+            k = -0.7;
+            drag += 1.5;
+          }
+        }
+        gx *= k;
+        gy *= k;
+        drag += 1.1;
+      } else if (mat === MAT_MUD) {
+        // mud: heavy and sluggish
+        gx *= 1.15;
+        gy *= 1.15;
+        drag += 0.9;
+      } else if (mat === MAT_GUM) {
+        // gum: heavy for its bonds, so what hangs sags and drips in strings
+        gx *= 1.7;
+        gy *= 1.7;
+      }
+
       let wsx = 0, wsy = 0, windHit = false;
       for (let k = 0; k < nWind; k++) {
         // (same field as windAt())
@@ -536,12 +584,30 @@ export class GravityField {
         windHit = true;
       }
       if (windHit) {
-        const grip = mat === MAT_GOO || mat === MAT_LAVA ? 0.15 : WIND_GRIP;
+        const grip = mat === MAT_GOO || mat === MAT_LAVA || mat === MAT_MUD || mat === MAT_GUM ? 0.15 : WIND_GRIP;
         gx += (wsx - vx) * grip;
         gy += (wsy - vy) * grip;
       }
 
-      if (mMode !== 0) {
+      if (mMode !== 0 && mat === MAT_GUM) {
+        // gum: the wand grabs only what is close to it (the rest stays stuck and bonded), so pulling
+        // away stretches strings until they snap
+        const dx = mx - x, dy = my - y;
+        const dist2 = dx * dx + dy * dy;
+        if (dist2 < GUM_GRAB * GUM_GRAB && dist2 > 1e-6) {
+          // a stiff, damped spring to the wand tip (it holds a handful against the bonds that pull it
+          // back, so the strands stretch; repel pushes it away instead)
+          const dist = Math.sqrt(dist2);
+          const w = dist < GUM_GRAB * 0.6 ? 1 : (GUM_GRAB - dist) / (GUM_GRAB * 0.4);
+          if (mMode > 0) {
+            gx += (dx * 1500 - vx * 45) * w;
+            gy += (dy * 1500 - vy * 45) * w;
+          } else {
+            gx -= dx * (mS * 3 / dist) * w;
+            gy -= dy * (mS * 3 / dist) * w;
+          }
+        }
+      } else if (mMode !== 0) {
         const dx = mx - x, dy = my - y;
         const dist2 = dx * dx + dy * dy;
         if (dist2 < mR2 && dist2 > 1e-6) {
@@ -580,10 +646,17 @@ export class GravityField {
           pc++;
           pvx += vx;
           pvy += vy;
+          if (mat === MAT_FOAM) fc++;
         }
       } else if (mat === MAT_LAVA) {
         const dx = x - px0, dy = y - py0;
         if (dx * dx + dy * dy < pr2) lc++;
+      } else if (mat === MAT_MUD) {
+        const dx = x - px0, dy = y - py0;
+        if (dx * dx + dy * dy < pr2) mc++;
+      } else if (mat === MAT_GUM) {
+        const dx = x - px0, dy = y - py0;
+        if (dx * dx + dy * dy < pr2) gc++;
       }
       if (isJelly) {
         const j = (mat - MAT_JELLY0) * JELLY_STRIDE;
@@ -601,6 +674,9 @@ export class GravityField {
     this.pvxAcc += pvx;
     this.pvyAcc += pvy;
     this.lavaAcc += lc;
+    this.mudAcc += mc;
+    this.foamAcc += fc;
+    this.gumAcc += gc;
     this.particlePassMs += performance.now() - t0;
   }
 
@@ -641,6 +717,8 @@ export function oceanWaves(): void {
   WAVE[2] = h;
 }
 
+/** the wand's reach on gum (m): it grabs a handful, not the whole puddle */
+const GUM_GRAB = 0.5;
 const GALACTIC_INNER = 80;
 const GALACTIC_OUTER = 100;
 const GALACTIC_G = 3;

@@ -212,6 +212,21 @@ void main() {
     float a = smoothstep(1.0, 0.5, r);
     vec3 c = v_col.rgb * (0.78 + 0.3 * (-q.y * 0.5 + 0.5));
     o = vec4(c * a, a) * v_col.a;
+  } else if (mode == 8) {
+    // soap bubble: a thin-film rim (hue from the film thickness, swirling), a clear middle, a highlight
+    float a = smoothstep(1.0, 0.9, r) * (0.12 + 0.88 * smoothstep(0.45, 0.97, r));
+    float film = r * 1.7 + v_mode.y + u_time * 0.12 + atan(q.y, q.x) * 0.16 + 0.15 * sin(u_time * 1.3 + q.x * 4.0);
+    vec3 c = 0.55 + 0.45 * cos(6.2831853 * (film + vec3(0.0, 0.33, 0.67)));
+    c = mix(vec3(1.0), c, 0.7);
+    float spot = smoothstep(0.24, 0.0, length(q - vec2(-0.38, 0.42)));
+    float spot2 = smoothstep(0.12, 0.0, length(q - vec2(0.4, -0.35))) * 0.5;
+    o = vec4(c * a * 0.8 + vec3(spot + spot2), (a * 0.5 + spot) * v_col.a);
+  } else if (mode == 9) {
+    // a gum strand: opaque in the middle, soft at its sides, a highlight along one edge
+    float s = abs(v_uv.y * 2.0 - 1.0);
+    float a = smoothstep(1.0, 0.55, s);
+    vec3 c = v_col.rgb * (0.85 + 0.35 * smoothstep(0.6, 0.0, abs(v_uv.y - 0.32) * 2.0));
+    o = vec4(c * a, a) * v_col.a;
   } else if (mode == 6) {
     vec4 tx = texture(u_tex, v_uv);
     o = vec4(tx.rgb * v_col.rgb, tx.a) * v_col.a;
@@ -281,9 +296,10 @@ void main() {
   float w = 1.0 - r2;
   w = w * w * u_gain;
   o0 = vec4(v_col * w, w);
-  // green: lava (composited emissive instead of as water)
+  // green: lava (composited emissive instead of as water); blue: opaque matter (bubble foam 248, mud 242)
   float lava = v_mat < 240.0 && v_mat >= 236.0 ? 1.0 : 0.0;
-  o1 = vec4(v_foam * w, lava * w, 0.0, w);
+  float opaque = v_mat == 248.0 || v_mat == 242.0 || v_mat == 244.0 ? 1.0 : 0.0;
+  o1 = vec4(v_foam * w, lava * w, opaque * w, w);
 }`;
 
 // crisp sand grains straight into the scene
@@ -439,6 +455,55 @@ void main() {
     float foam = clamp(F * 1.6, 0.0, 1.0) * smoothstep(u_thresh * 0.3, u_thresh, T);
     water = mix(water, vec3(0.92, 0.97, 1.0), foam * 0.85);
     float alpha = max(surf, foam * smoothstep(u_thresh * 0.4, u_thresh * 0.8, T) * 0.8);
+    // opaque matter: bubble foam and mud (their share of the particles at this pixel); which of the two
+    // comes from the brightness of the mean particle colour (white foam, brown mud)
+    float opq = FW.b / max(FW.a, 1e-5);
+    if (opq > 0.12) {
+      float lum = dot(pc, vec3(0.3, 0.59, 0.11));
+      float foamy = smoothstep(0.45, 0.75, lum);
+      float lit = 0.82 + 0.3 * dot(N.xy * 2.0, u_sun) + 0.12 * N.z;
+      // foam: puffy edge, soft shading, a froth of small bubbles with thin-film rims and glints
+      vec2 cp = world * 6.5 + vec2(0.0, u_time * 0.04);
+      vec2 gi = floor(cp), gf = fract(cp);
+      vec2 bo = hash22(gi) * 0.5 + 0.25;
+      float dd = length(gf - bo);
+      float rad = 0.2 + 0.22 * hash12(gi + 3.1);
+      float ring = smoothstep(rad + 0.03, rad - 0.02, dd) - smoothstep(rad - 0.05, rad - 0.11, dd);
+      float glint = smoothstep(0.07, 0.0, length(gf - bo + vec2(rad * 0.45, -rad * 0.45))) * step(0.3, hash12(gi + 9.0));
+      vec2 cp2 = world * 13.0 - vec2(u_time * 0.03, 0.0);
+      vec2 g2 = floor(cp2), f2 = fract(cp2);
+      float d2 = length(f2 - (hash22(g2) * 0.5 + 0.25));
+      float ring2 = smoothstep(0.2, 0.16, d2) - smoothstep(0.14, 0.09, d2);
+      vec3 irid = 0.6 + 0.4 * cos(6.2831853 * (dd * 2.5 + u_time * 0.08 + vec3(0.0, 0.33, 0.67)));
+      vec3 foamC = vec3(0.95, 0.95, 1.0) * lit;
+      foamC *= 0.9 + 0.1 * smoothstep(u_thresh, u_thresh * 4.0, T);
+      foamC = mix(foamC, irid * 1.05, (ring * 0.35 + ring2 * 0.18));
+      foamC += vec3(1.0) * glint * 0.7 + ring * 0.06;
+      float foamA = smoothstep(u_thresh * 0.3, u_thresh * 0.85, T);
+      // mud: opaque earth with grit, darker where thick, and a wet sheen
+      float grit = tnoise(world * 9.0) - 0.5;
+      vec3 mudC = pc * (0.78 + 0.22 * lit) * (1.0 - 0.18 * smoothstep(u_thresh * 2.0, u_thresh * 6.0, T)) + grit * 0.06;
+      vec3 Lm = normalize(vec3(u_sun, 0.8));
+      float sheen = pow(max(dot(N, normalize(Lm + vec3(0.0, 0.0, 1.0))), 0.0), 36.0) * 0.8 + fres * 0.18;
+      mudC += vec3(0.95, 0.9, 0.8) * sheen;
+      float mudA = smoothstep(u_thresh * 0.5, u_thresh * 1.0, T);
+      vec3 oc = mix(mudC, foamC, foamy);
+      float oa = mix(mudA, foamA, foamy);
+      // gum: saturated (foam is white, mud a dull brown): glossy candy, a soft inner glow
+      float sat = max(pc.r, max(pc.g, pc.b)) - min(pc.r, min(pc.g, pc.b));
+      float gumK = smoothstep(0.3, 0.45, sat) * smoothstep(0.3, 0.45, lum);
+      if (gumK > 0.0) {
+        vec3 Lg = normalize(vec3(u_sun, 0.7));
+        float specG = pow(max(dot(N, normalize(Lg + vec3(0.0, 0.0, 1.0))), 0.0), 48.0);
+        vec3 gumC = pc * (0.72 + 0.3 * lit) + pc * 0.18 * smoothstep(u_thresh * 1.5, u_thresh * 5.0, T);
+        gumC += vec3(1.0) * (specG * 0.9 + fres * 0.25);
+        oc = mix(oc, gumC, gumK);
+        oa = mix(oa, smoothstep(u_thresh * 0.45, u_thresh * 0.95, T), gumK);
+      }
+      float k = smoothstep(0.12, 0.5, opq);
+      water = mix(water, oc, k);
+      alpha = mix(alpha, oa, k);
+    }
     col = mix(col, water, alpha);
   }
 

@@ -32,6 +32,8 @@ import { MAT_RAIN } from './physics/materials';
 import { Wind, WIND_STRIDE } from './physics/gravity';
 import { clock } from './math';
 import { LEVEL } from './level/level';
+import { Sfx, sfx } from './audio/events';
+import { MAT_MUD } from './physics/materials';
 
 // Kazehiko's phases
 const enum K {
@@ -81,6 +83,8 @@ export class Weather {
   private readonly fruitState: Uint8Array;
   private readonly fruitTimer: Float32Array;
   private readonly fruitScale: Float32Array;
+  /** fallen fruit speed in the last step (a sudden drop is a thunk) */
+  private readonly fruitSpeed: Float32Array;
   readonly fruitCount: number;
   knocked = 0;
 
@@ -129,6 +133,7 @@ export class Weather {
     this.fruitState = new Uint8Array(this.fruitCount);
     this.fruitTimer = new Float32Array(this.fruitCount);
     this.fruitScale = new Float32Array(this.fruitCount).fill(1);
+    this.fruitSpeed = new Float32Array(this.fruitCount);
     for (let i = 0; i < this.fruitCount; i++) this.hang(i);
 
     const n = leafBudget;
@@ -170,6 +175,7 @@ export class Weather {
     system.onStep = () => {
       this.splashBudget = 4;
       this.rainSplashes();
+      this.muddyRain();
     };
   }
 
@@ -252,6 +258,12 @@ export class Weather {
       sp[0] = phase;
       if (phase === K.Idle) sp[2] = -sp[2]; // after turning round
       if (phase === K.Inhale) sp[4] = 1;
+      if (phase === K.Inhale || phase === K.Blow) {
+        sfx.a[0] = info.spring.cx;
+        sfx.a[1] = info.spring.cy;
+        sfx.a[2] = 1;
+        sfx.push(phase === K.Inhale ? Sfx.KazeInhale : Sfx.KazeBlow);
+      }
     }
     const tk = sp[1] / K_TIME[phase];
     // face position slides across the canopy while he turns
@@ -281,6 +293,12 @@ export class Weather {
       au[1] = 0;
       gp = (gp + 1) % 6;
       au[0] = gp;
+      if (gp === G.Inhale || gp === G.Hold || gp === G.Sneeze) {
+        sfx.a[0] = info.autumn.cx;
+        sfx.a[1] = info.autumn.cy;
+        sfx.a[2] = 1;
+        sfx.push(gp === G.Inhale ? Sfx.MomijiInhale : gp === G.Hold ? Sfx.MomijiHold : Sfx.MomijiSneeze);
+      }
       if (gp === G.Sneeze) {
         au[2] = 1.4;
         // chestnuts fly, the piles scatter (through the sneeze wind), a few leaves shake loose
@@ -333,6 +351,10 @@ export class Weather {
       this.zTimer += dt;
       if (this.zTimer > 1.1) {
         this.zTimer = 0;
+        sfx.a[0] = info.autumn.cx;
+        sfx.a[1] = info.autumn.cy;
+        sfx.a[2] = 1;
+        sfx.push(Sfx.MomijiSnore);
         const o = this.nextZ * 4;
         this.nextZ = (this.nextZ + 1) % ZZZ;
         this.zzz[o] = info.autumn.cx + info.autumn.tx * 1.4 + info.autumn.upx * 0.6;
@@ -438,6 +460,14 @@ export class Weather {
       if (vx * vx + vy * vy < 9) continue;
       this.splashBudget--;
       const x = f32[sys.positions + 2 * p], y = f32[sys.positions + 2 * p + 1];
+      // drops on a body (Mizuha, fruit, a canopy) are a soft pluck
+      const owner = this.physics.shapeOwner.get(i32[k + 1]);
+      if (owner && owner.kind !== 0) {
+        sfx.a[0] = x;
+        sfx.a[1] = y;
+        sfx.a[2] = 0.5;
+        sfx.push(Sfx.Drip);
+      }
       const ea = this.sparks.a;
       for (let j = 0; j < 2; j++) {
         ea[0] = x;
@@ -451,6 +481,42 @@ export class Weather {
         ea[8] = 255;
         this.sparks.emit();
       }
+    }
+  }
+
+  /**
+   * rain that touches the mud turns muddy (its colour moves towards the mud's; the material code stays
+   * rain, so it still drains away): read from the particle contacts of the step, a sample of them
+   */
+  private muddyRain(): void {
+    const sys = this.system;
+    const mem = this.physics.mem;
+    const i32 = mem.i32, u8 = mem.u8;
+    const o = sys.offsetsIndex, S = sys.slot;
+    const contacts = i32[o + S.contacts] >> 2;
+    const count = i32[o + S.contactCount];
+    const W = this.physics.b2.B2_PARTICLE_CONTACT_WORDS;
+    const n = sys.count;
+    const stride = count > 600 ? (count / 300) | 0 : 1;
+    let budget = 40;
+    for (let c = (this.rand() * stride) | 0; c < count && budget > 0; c += stride) {
+      const k = contacts + c * W;
+      const a = i32[k], b = i32[k + 1];
+      if (a >= n || b >= n) continue;
+      const ma = u8[sys.colors + (a << 2) + 3], mb = u8[sys.colors + (b << 2) + 3];
+      let rain = -1, mud = -1;
+      if (ma === MAT_RAIN && mb === MAT_MUD) {
+        rain = a;
+        mud = b;
+      } else if (mb === MAT_RAIN && ma === MAT_MUD) {
+        rain = b;
+        mud = a;
+      } else continue;
+      budget--;
+      const cr = sys.colors + (rain << 2), cm = sys.colors + (mud << 2);
+      u8[cr] = (u8[cr] + u8[cm] + 1) >> 1;
+      u8[cr + 1] = (u8[cr + 1] + u8[cm + 1] + 1) >> 1;
+      u8[cr + 2] = (u8[cr + 2] + u8[cm + 2] + 1) >> 1;
     }
   }
 
@@ -593,6 +659,17 @@ export class Weather {
       }
       this.fruitTimer[i] += dt;
       if (st === F.Fallen) {
+        // a sudden stop is a thunk (on the ground, a trunk, Mizuha)
+        physics.velocity(rec, this.v);
+        const sp = Math.sqrt(this.v[0] * this.v[0] + this.v[1] * this.v[1]);
+        const prev = this.fruitSpeed[i];
+        if (prev > 2 && prev - sp > 1.6) {
+          sfx.a[0] = xf[o];
+          sfx.a[1] = xf[o + 1];
+          sfx.a[2] = prev / 8;
+          sfx.push(i < info.apples.length ? Sfx.Apple : Sfx.Chestnut);
+        }
+        this.fruitSpeed[i] = sp;
         if (anyWind && rec.awake) {
           field.at[0] = xf[o];
           field.at[1] = xf[o + 1];
@@ -631,6 +708,12 @@ export class Weather {
   /** shake n leaves loose from a tree's canopy (recycling resting leaves, oldest first) */
   private shake(tree: TreeInfo, n: number): void {
     const spring = tree === this.info.spring;
+    if (n >= 3) {
+      sfx.a[0] = tree.cx;
+      sfx.a[1] = tree.cy;
+      sfx.a[2] = n / 8;
+      sfx.push(Sfx.Leaves);
+    }
     for (let j = 0; j < n; j++) {
       // the next resting leaf round the pool
       let i = -1;
@@ -682,6 +765,10 @@ export class Weather {
         if (running) {
           const dx = this.lx[i] - feetX, dy = this.ly[i] - feetY;
           if (dx * dx + dy * dy < 0.5) {
+            sfx.a[0] = feetX;
+            sfx.a[1] = feetY;
+            sfx.a[2] = 0.5;
+            sfx.push(Sfx.Leaves);
             this.liftLeaf(i, w.vx * 0.6, w.vy * 0.6);
             continue;
           }

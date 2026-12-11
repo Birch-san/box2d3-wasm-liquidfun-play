@@ -26,6 +26,7 @@ import type { Atlas } from './render/art';
 import { PartPainter } from './render/parts';
 import { MAT_LAVA, MAT_ROCK, MAT_WATER } from './physics/materials';
 import { clock } from './math';
+import { Sfx, sfx } from './audio/events';
 
 const enum M {
   Wait = 0,
@@ -128,6 +129,10 @@ export class Volcano {
     if (field.probeLava >= 4 && this.bounceCooldown <= 0) {
       this.bounceCooldown = 0.7;
       this.witch.bounceQueued = 11;
+      sfx.a[0] = this.witch.x;
+      sfx.a[1] = this.witch.y;
+      sfx.a[2] = 1;
+      sfx.push(Sfx.Singe);
       for (let k = 0; k < 14; k++) {
         const pa = this.pa;
         pa[0] = this.witch.x;
@@ -203,6 +208,10 @@ export class Volcano {
         u8[colors + (wi << 2) + 3] = 0;
         this.boiled++;
         if ((this.boiled & 3) === 0) {
+          sfx.a[0] = f32[positions + 2 * wi];
+          sfx.a[1] = f32[positions + 2 * wi + 1];
+          sfx.a[2] = 0.5;
+          sfx.push(Sfx.Steam);
           const pa = this.pa;
           pa[0] = f32[positions + 2 * wi];
           pa[1] = f32[positions + 2 * wi + 1];
@@ -233,6 +242,10 @@ export class Volcano {
       this.cooled++;
       const x = f32[positions + 2 * hot], y = f32[positions + 2 * hot + 1];
       if ((this.cooled & 1) === 0) {
+        sfx.a[0] = x;
+        sfx.a[1] = y;
+        sfx.a[2] = 1;
+        sfx.push(Sfx.Steam);
         const pa = this.pa;
         pa[0] = x;
         pa[1] = y;
@@ -476,6 +489,10 @@ export class Volcano {
 
   private impact(k: number, x: number, y: number, vx: number, vy: number, speed: number): void {
     this.impacts++;
+    sfx.a[0] = x;
+    sfx.a[1] = y;
+    sfx.a[2] = speed / 12;
+    sfx.push(Sfx.MeteorImpact);
     this.state[k] = M.Smoulder;
     this.timer[k] = 0;
     this.heat[k] = 1;
@@ -532,6 +549,10 @@ export class Volcano {
 
   private sink(k: number, x: number, y: number): void {
     this.sunk++;
+    sfx.a[0] = x;
+    sfx.a[1] = y;
+    sfx.a[2] = 1;
+    sfx.push(Sfx.MeteorSink);
     this.state[k] = M.Sink;
     this.timer[k] = 0;
     this.flash[k] = 0.25;

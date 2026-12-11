@@ -6,7 +6,7 @@ import { bump, radialOutline, weld, type Pt } from './geometry';
 import { BodyKind, CAT_ALL, CAT_CHARACTER, CAT_PROP, CAT_TREE, type BodyRec, type Physics } from '../physics/physics';
 import type { Emitter, Particles } from '../physics/particles';
 import { MeshBuilder, hex, mix, shade, type RGBA } from '../render/mesh';
-import { MAT_GOO, MAT_LAVA, MAT_RAIN, MAT_WATER } from '../physics/materials';
+import { MAT_GOO, MAT_LAVA, MAT_MUD, MAT_RAIN, MAT_WATER, mudFlags } from '../physics/materials';
 import { rng, TAU } from '../math';
 import type { Atmosphere, PlanetInfo } from './build';
 
@@ -72,11 +72,15 @@ export interface WeatherInfo {
   sap: Emitter;
   /** angles of the leaf piles by the autumn tree */
   piles: number[];
+  /** the mud wallow: centre angle, half width (rad), radius of its brim */
+  mudAngle: number;
+  mudHalf: number;
+  mudLevel: number;
 }
 
 export interface WorldContext {
   physics: Physics;
-  systems: { volcano: Particles; weather: Particles };
+  systems: { volcano: Particles; weather: Particles; bubble: Particles; gum: Particles };
   staticMesh: MeshBuilder;
   frontMesh: MeshBuilder;
   atmospheres: Atmosphere[];
@@ -88,7 +92,7 @@ export interface WorldContext {
 const polar = (p: { cx: number; cy: number }, theta: number, r: number): Pt => [p.cx + Math.cos(theta) * r, p.cy + Math.sin(theta) * r];
 
 /** fill between the surface and radius `top` over an angle range with a particle grid (world x, y) */
-function radialFill(p: PlanetInfo, from: number, to: number, top: (t: number) => number, stride: number, max: number): Float32Array {
+export function radialFill(p: PlanetInfo, from: number, to: number, top: (t: number) => number, stride: number, max: number): Float32Array {
   const pts: number[] = [];
   for (let rr = top(from) - stride * 0.5; rr > 0 && pts.length / 2 < max; rr -= stride) {
     let any = false;
@@ -240,6 +244,7 @@ export function buildWeather(ctx: WorldContext): WeatherInfo {
     const t = Math.atan2(Math.sin(theta), Math.cos(theta));
     let r = W.radius + 0.22 * Math.sin(3 * t + 1) + 0.1 * Math.sin(7 * t + 0.4);
     for (const h of W.hollows) r -= 0.6 * bump(t, h, 0.13);
+    r -= W.mud.depth * bump(t, W.mud.angle, W.mud.half);
     return r;
   };
   const planet: PlanetInfo = { name: 'weather', cx: W.x, cy: W.y, radius: W.radius, surface, source: -1 };
@@ -395,6 +400,27 @@ export function buildWeather(ctx: WorldContext): WeatherInfo {
     flags: flags.b2_viscousParticle | flags.b2_tensileParticle, enabled: true,
   });
   const piles = [W.autumn.angle + 0.32, W.autumn.angle - 0.42, W.autumn.angle + 0.75];
+  // the mud wallow: heavy, viscous, a little cohesive particles (mudFlags) with a grainy colour jitter;
+  // dark wet earth round its brim (render)
+  const M = W.mud;
+  const mudLevel = Math.min(surface(M.angle - M.half * 0.8), surface(M.angle + M.half * 0.8)) + 0.05;
+  const mudFill = radialFill(planet, M.angle - M.half, M.angle + M.half, () => mudLevel, rain.stride * 1.02, ctx.budget(LEVEL.budget.mud));
+  rain.createGroup(mudFill, { flags: mudFlags(flags), color: [104, 70, 42], material: MAT_MUD, jitter: 12 });
+  {
+    const pts: Pt[] = [];
+    for (let k = 0; k <= 24; k++) {
+      const tt = M.angle + ((k / 24) * 2 - 1) * M.half * 1.25;
+      pts.push(polar(planet, tt, surface(tt) + 0.03));
+    }
+    for (let k = 24; k >= 0; k--) {
+      const tt = M.angle + ((k / 24) * 2 - 1) * M.half * 1.25;
+      pts.push(polar(planet, tt, surface(tt) - 0.35));
+    }
+    for (let k = 0; k < 24; k++) {
+      staticMesh.triangle(pts[k], pts[k + 1], pts[49 - k - 1], hex(0x4a3020), hex(0x4a3020), hex(0x3a2416), 1);
+      staticMesh.triangle(pts[k], pts[49 - k - 1], pts[49 - k], hex(0x4a3020), hex(0x3a2416), hex(0x3a2416), 1);
+    }
+  }
   // the leaf piles' mounds (the loose leaves on top are sprites)
   for (const pa of piles) {
     const pts: Pt[] = [];
@@ -410,7 +436,7 @@ export function buildWeather(ctx: WorldContext): WeatherInfo {
   }
   return {
     planet, table: surfaceTable(surface), spring: springTree, autumn: autumnTree, apples, chestnuts, rain: rainEmitters,
-    clouds: cloudAngles, sap, piles,
+    clouds: cloudAngles, sap, piles, mudAngle: M.angle, mudHalf: M.half, mudLevel,
   };
 }
 

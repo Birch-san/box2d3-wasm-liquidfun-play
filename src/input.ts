@@ -12,6 +12,7 @@ export class Input {
   resetQueued = false;
   statsToggle = false;
   debugToggle = false;
+  muteToggle = false;
   mouseX = 0;
   mouseY = 0;
   mouseInside = false;
@@ -118,6 +119,9 @@ export class Input {
         break;
       case 'KeyR':
         if (down && !e.repeat) this.resetQueued = true;
+        break;
+      case 'KeyM':
+        if (down && !e.repeat) this.muteToggle = true;
         break;
       case 'KeyG':
         if (down && !e.repeat) this.debugToggle = true;
