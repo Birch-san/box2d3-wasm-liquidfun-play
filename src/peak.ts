@@ -116,7 +116,9 @@ export class Peak {
     const sys = this.sys;
     if (sys.paused) {
       this.physics.field.winds[this.wind * WIND_STRIDE + Wind.ON] = 0;
-      this.witch.snow = 0;
+      // (decayed, never set to a small integer: her controller reads the field every step, and storing
+      // an integer into a field that holds fractions made V8 box its doubles: ~150 B of garbage a frame)
+      if (this.witch.snow > 1e-6) this.witch.snow *= 0.5;
       return;
     }
     const dt = clock[1];

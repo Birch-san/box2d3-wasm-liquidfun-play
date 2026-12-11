@@ -201,13 +201,13 @@ export class Lab {
   private bubble(): void {
     const info = this.info, P = info.planet, ea = this.lab.emitArgs;
     // (over the bog's flat floor: its walls start a third of the way in from the edge)
-    const t = info.bogAngle + (this.rand() * 2 - 1) * info.bogHalf * 0.55;
+    const t = info.bogAngle + (Math.random() * 2 - 1) * info.bogHalf * 0.55;
     const r = info.bogBottom + 0.16;
-    const n = 3 + ((this.rand() * 3) | 0);
+    const n = 3 + ((Math.random() * 3) | 0);
     for (let i = 0; i < n; i++) {
       const rr = r + i * 0.05;
-      ea[0] = P.cx + Math.cos(t) * rr + (this.rand() - 0.5) * 0.08;
-      ea[1] = P.cy + Math.sin(t) * rr + (this.rand() - 0.5) * 0.08;
+      ea[0] = P.cx + Math.cos(t) * rr + (Math.random() - 0.5) * 0.08;
+      ea[1] = P.cy + Math.sin(t) * rr + (Math.random() - 0.5) * 0.08;
       ea[2] = Math.cos(t) * 0.4;
       ea[3] = Math.sin(t) * 0.4;
       ea[4] = 200;
@@ -567,12 +567,27 @@ export class Lab {
       }
     }
     // the burner under the crucible, and the torch when lit: flickering flames
-    if (this.torchLit) this.flameAt(b, this.info.torchX, this.info.torchY, 0.9, time);
-    this.flameAt(b, this.info.burnerX, this.info.burnerY, 0.45, time);
+    // (flameAt's numbers go through a register: doubles passed to a call V8 does not inline are boxed)
+    const fa = this.fa;
+    fa[3] = time;
+    if (this.torchLit) {
+      fa[0] = this.info.torchX;
+      fa[1] = this.info.torchY;
+      fa[2] = 0.9;
+      this.flameAt(b);
+    }
+    fa[0] = this.info.burnerX;
+    fa[1] = this.info.burnerY;
+    fa[2] = 0.45;
+    this.flameAt(b);
   }
 
-  private flameAt(b: SpriteBatch, x: number, y: number, s: number, time: number): void {
-    const P = this.info.planet;
+  /** flameAt() arguments: x, y, size, time */
+  private readonly fa = new Float64Array(4);
+
+  private flameAt(b: SpriteBatch): void {
+    const P = this.info.planet, fa = this.fa;
+    const x = fa[0], y = fa[1], s = fa[2], time = fa[3];
     const ux = (x - P.cx) / P.radius, uy = (y - P.cy) / P.radius;
     const ul = Math.sqrt(ux * ux + uy * uy) || 1;
     const fl = 0.85 + 0.15 * Math.sin(time * 17) + 0.08 * Math.sin(time * 29 + 1);

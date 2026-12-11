@@ -269,7 +269,8 @@ export class Hud {
     const x = g.witch.x, y = g.witch.y;
     for (let i = 0; i < this.planetList.length; i++) {
       const [name, p] = this.planetList[i];
-      const d = Math.hypot(x - p.cx, y - p.cy) - p.radius;
+      const dx = x - p.cx, dy = y - p.cy;
+      const d = Math.sqrt(dx * dx + dy * dy) - p.radius; // (not Math.hypot: it boxes its result here)
       if (d < bestD) { bestD = d; best = name; }
     }
     return best;

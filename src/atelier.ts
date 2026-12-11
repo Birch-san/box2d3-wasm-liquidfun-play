@@ -143,7 +143,9 @@ export class Atelier {
       const vn = w.upSpeed - this.rubberVn;
       if (vn < -2.6) {
         const out = -vn * 0.75 + this.rubberVn;
-        w.bounceQueued = out > 13 ? 13 : out;
+        // (whole m/s: the field starts as a small integer, and a fraction stored into it would change its
+        // representation and deoptimise her controller)
+        w.bounceQueued = out > 13 ? 13 : (out + 0.5) | 0;
         this.bounceCooldown = 0.25;
         this.bounces++;
         const a = sfx.a;
@@ -154,7 +156,7 @@ export class Atelier {
         sfx.push(Sfx.Boing);
         this.puff();
       } else if (ci.jumpPressed) {
-        w.bounceQueued = 9.5;
+        w.bounceQueued = 10;
         this.bounceCooldown = 0.25;
         w.jumps++;
       }
