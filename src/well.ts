@@ -38,6 +38,8 @@ export class Well {
 
   constructor(private readonly physics: Physics, private readonly sys: Particles, readonly info: EllInfo,
     private readonly witch: Witch) {
+    // after each step of the well's system, with its buffers fresh (only while it runs)
+    sys.onStep = () => this.postStep();
   }
 
   step(ci: CharacterInput, poundHeld: boolean): void {
@@ -77,12 +79,12 @@ export class Well {
     this.near = inTube || mx * mx + my * my < 7 * 7;
     this.timer -= dt;
     this.textTimer -= dt;
+    this.refill();
   }
 
   /** after the step: measure the levels and the bottom densities (twice a second) */
   postStep(): void {
-    this.refill();
-    if (this.timer > 0 || this.sys.paused) return;
+    if (this.timer > 0) return;
     this.timer = 0.5;
     const sys = this.sys, e = this.info;
     const f32 = this.physics.mem.f32, u8 = this.physics.mem.u8;
@@ -138,6 +140,7 @@ export class Well {
   private short = 0;
 
   private refill(): void {
+    // (before the step, not in onStep: creating particles can move the buffers the system's scan reads)
     if (this.short <= 6 || this.sys.paused) return;
     const sys = this.sys, e = this.info;
     const ea = sys.emitArgs;

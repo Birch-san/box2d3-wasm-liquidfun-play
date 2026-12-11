@@ -24,9 +24,9 @@ import { Sfx, sfx } from './audio/events';
 import { clock } from './math';
 
 /** averaged joint force (N) the bridge carries without tiring */
-export const WORKING_LOAD = 330;
+export const WORKING_LOAD = 320;
 /** accumulated overload (N s) that snaps a joint; it recovers at FATIGUE_RECOVERY per second */
-export const SNAP_FATIGUE = 34;
+export const SNAP_FATIGUE = 40;
 const FATIGUE_RECOVERY = 0.22;
 const AVERAGE_TIME = 0.12;
 

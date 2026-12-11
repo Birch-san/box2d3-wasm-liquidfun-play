@@ -46,6 +46,8 @@ export class Bore {
   constructor(private readonly physics: Physics, private readonly sys: Particles, readonly info: BoreInfo,
     private readonly witch: Witch) {
     this.R = info.planet.radius;
+    // after each step of the core's system, with its buffers fresh (only while it runs)
+    sys.onStep = () => this.postStep();
   }
 
   /** before the witch's update: the pump (it may take her jump), the drag, the whoosh */
@@ -90,19 +92,14 @@ export class Bore {
     }
     if (r2 < 1.5 * 1.5 || !this.inShaft) this.side = side;
     this.scanTimer -= dt;
+    if (this.sys.paused) this.spray = 0;
+    this.refill();
   }
 
   /** after the step (the system's buffers fresh): keep the ball's water, measure the spray */
   postStep(): void {
     const sys = this.sys;
-    if (sys.paused) {
-      this.spray = 0;
-      return;
-    }
-    if (this.scanTimer > 0) {
-      this.refill();
-      return;
-    }
+    if (this.scanTimer > 0) return;
     this.scanTimer = 0.25;
     const mem = this.physics.mem;
     const f32 = mem.f32, u8 = mem.u8;
@@ -141,13 +138,15 @@ export class Bore {
       this.sprayAt[0] = cx + sx / fast;
       this.sprayAt[1] = cy + sy / fast;
     }
-    this.refill();
   }
 
-  /** a few particles a step back into the middle of the ball while it is short */
+  /**
+   * a few particles a step back into the middle of the ball while it is short (before the step, not in
+   * onStep: creating particles can move the buffers the system's own post-step scan reads)
+   */
   private refill(): void {
     const sys = this.sys;
-    if (sys.count >= this.info.target - 4) return;
+    if (sys.paused || sys.count >= this.info.target - 4) return;
     const b = this.info;
     const ea = sys.emitArgs;
     for (let k = 0; k < 3; k++) {

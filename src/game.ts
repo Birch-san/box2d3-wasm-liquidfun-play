@@ -348,7 +348,6 @@ export class Game {
     physics.step(dt);
     physics.postStep();
     for (let i = 0; i < systems.length; i++) systems[i].postStep();
-    this.east.postStep();
     this.witch.sync();
 
     const k = 0.05;

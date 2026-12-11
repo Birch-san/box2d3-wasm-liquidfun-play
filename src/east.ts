@@ -1,7 +1,8 @@
 // The eastern geography's behaviour, in one place for the game loop (see level/east.ts): the rope
 // bridge, the tunnel planet's gravity train, the well planet's deep water, the soft-play pit, and the
 // rainbows (their spray volumes, for render/rainbow.ts). The game calls step() before Mizuha's update,
-// postStep() after the physics step, frame() once per rendered frame, and the draw hooks.
+// frame() once per rendered frame, and the draw hooks; the tunnel and well planets also look at their
+// water after each step of their particle systems (Particles.onStep).
 import type { Game } from './game';
 import type { CharacterInput } from './physics/character';
 import type { SpriteBatch } from './render/batches';
@@ -52,11 +53,6 @@ export class East {
       this.splash[2] = 1;
     }
     this.wasSwimming = w.swimming;
-  }
-
-  postStep(): void {
-    this.bore.postStep();
-    this.well.postStep();
   }
 
   /** E / the hand button: re-tie the broken bridge at either post */
