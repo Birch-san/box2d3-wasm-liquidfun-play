@@ -766,6 +766,107 @@ export class SoundDirector {
         }
         return;
       }
+      // ---- the eastern geography (east.ts)
+      case Sfx.BridgeCreak: {
+        // wood and rope under load: a narrow crackly band that bends with the strain, and under a real
+        // load a low stiff groan on the tonic or fifth (the joint picks which)
+        if (!this.ok(Sfx.BridgeCreak, 0.2)) return;
+        let e = this.begin(INST_NOISE, 0.05 + 0.09 * s);
+        e[Z_DUR] = 0.3 + 0.25 * s;
+        e[Z_ATTACK] = 0.04;
+        e[Z_MODE] = Lo.BP;
+        e[Z_F0] = 300 + 160 * s;
+        e[Z_F1] = 250 + 330 * s;
+        e[Z_Q] = 9;
+        e[Z_TEXTURE] = Tex.Crackle;
+        e[Z_DENSITY] = 60 + 220 * s;
+        this.send();
+        if (s > 0.5) {
+          e = this.begin(INST_KS, 0.05 * s);
+          e[K_FREQ] = m.degree((extra | 0) % 2 === 0 ? -14 : -10);
+          e[K_VELOCITY] = 0.3;
+          e[K_T60] = 0.6;
+          e[K_STIFF] = 0.6;
+          e[K_BRIGHT] = 0.12;
+          e[K_HAMMER] = 6;
+          this.send();
+        }
+        return;
+      }
+      case Sfx.TrainWhoosh: {
+        // rushing through the core: air rising then falling, and a faint falling glide (a passing note)
+        if (!this.ok(Sfx.TrainWhoosh, 0.5)) return;
+        const k = Math.min(1, s);
+        let e = this.begin(INST_NOISE, 0.12 + 0.16 * k);
+        e[Z_DUR] = 1.0;
+        e[Z_ATTACK] = 0.3;
+        e[Z_MODE] = Lo.BP;
+        e[Z_F0] = 2600 + 1200 * k;
+        e[Z_F1] = 260;
+        e[Z_Q] = 1.6;
+        this.send();
+        e = this.begin(INST_PWM, 0.03 * k);
+        e[P_FREQ] = m.degree(7);
+        e[P_GLIDE] = 2 / 3;
+        e[P_GLIDE_TIME] = 0.5;
+        e[P_ATTACK] = 0.05;
+        e[P_HOLD] = 0.1;
+        e[P_RELEASE] = 0.5;
+        e[P_WIDTH] = 0.4;
+        e[P_CUTOFF] = 3;
+        this.send();
+        return;
+      }
+      case Sfx.CubeThud: {
+        // a foam cube landing: a soft, dull thud, and now and then a tiny pentatonic tick
+        if (!this.ok(Sfx.CubeThud, 0.05)) return;
+        const k = Math.min(1, s);
+        let e = this.begin(INST_NOISE, 0.05 + 0.12 * k);
+        e[Z_DUR] = 0.1 + 0.08 * k;
+        e[Z_ATTACK] = 0.003;
+        e[Z_MODE] = Lo.LP;
+        e[Z_F0] = 700 + 500 * k;
+        e[Z_F1] = 140;
+        e[Z_Q] = 0.7;
+        e[Z_THUMP] = 70 + this.irand(20);
+        e[Z_THUMP_GAIN] = 0.45;
+        e[Z_THUMP_DROP] = 0.5;
+        this.send();
+        if (this.irand(3) === 0) {
+          e = this.begin(INST_KS, 0.025 + 0.03 * k);
+          e[K_FREQ] = m.penta(5 + this.irand(5));
+          e[K_VELOCITY] = 0.25;
+          e[K_T60] = 0.25;
+          e[K_BRIGHT] = 0.2;
+          e[K_HAMMER] = 5;
+          this.send();
+        }
+        return;
+      }
+      case Sfx.DeepGulp: {
+        // deep water: a low bubbly gulp on the low tonic
+        if (!this.ok(Sfx.DeepGulp, 1)) return;
+        let e = this.begin(INST_PWM, 0.07);
+        e[P_FREQ] = m.degree(-14);
+        e[P_GLIDE] = 1.5;
+        e[P_GLIDE_TIME] = 0.12;
+        e[P_ATTACK] = 0.01;
+        e[P_HOLD] = 0.05;
+        e[P_RELEASE] = 0.45;
+        e[P_WIDTH] = 0.5;
+        e[P_CUTOFF] = 2;
+        this.send();
+        e = this.begin(INST_NOISE, 0.06);
+        e[Z_DUR] = 0.6;
+        e[Z_ATTACK] = 0.02;
+        e[Z_MODE] = Lo.LP;
+        e[Z_F0] = 500;
+        e[Z_F1] = 160;
+        e[Z_TEXTURE] = Tex.Crackle;
+        e[Z_DENSITY] = 40;
+        this.send();
+        return;
+      }
     }
   }
 

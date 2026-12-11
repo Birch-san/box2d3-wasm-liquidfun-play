@@ -42,6 +42,9 @@ export const PLANET_KEYS: Record<string, Key> = {
   weather: { tonic: 53, mode: 'lydian' }, // F lydian: spring and autumn
   bubble: { tonic: 58, mode: 'ionian' }, // B flat major: the bubble bath
   gum: { tonic: 62, mode: 'ionian' }, // D major: the candy planet
+  bore: { tonic: 57, mode: 'mixolydian' }, // A mixolydian: the gravity train (next to D major)
+  ell: { tonic: 59, mode: 'aeolian' }, // B minor: the deep well (D major's relative)
+  softplay: { tonic: 64, mode: 'ionian' }, // E major: soft play (a fifth above the train)
 };
 
 function midiHz(m: number): number {
