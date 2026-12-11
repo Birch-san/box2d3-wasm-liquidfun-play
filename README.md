@@ -2,6 +2,8 @@
 
 **水羽の宙の箱庭**
 
+[Play Mizuha's Teacup Cosmos](https://birchlabs.co.uk/mizuha-cosmos/)
+
 A little side-on planetoid platformer sandbox that shows off the particle system (LiquidFun for
 Box2D v3) in [box2d3-wasm](https://github.com/Birch-san/box2d3-wasm): a magical girl hops between a
 tomato, an orange and a few hand-made planetoids, each with its own gravity, and plays with water,
