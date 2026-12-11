@@ -43,6 +43,33 @@ export const enum Sfx {
   GumSplat,
   /** stretched gum strings snapping (strength: how many) */
   GumSnap,
+  // the materials showcase (src/audio/materialSounds.ts)
+  /** the frost peak's wind gust starting (strength: how hard) */
+  Gust,
+  /** gravel on the move: a scree slide (strength: how much) */
+  Scree,
+  /** the wand packed a snowball, or a snowball burst on impact (extra: 1) */
+  Snowball,
+  /** liquid gold hissing into the quench basin (strength: how much) */
+  Quench,
+  /** steam condensing into a drip under the cold dome */
+  Condense,
+  /** a methane bubble breaking the bog's surface */
+  BogBubble,
+  /** methane catching fire (strength: how much burnt this frame) */
+  Ignite,
+  /** the torch lit (extra 1) or put out (extra 0) */
+  Torch,
+  /** mercury blobs merging or splitting (strength) */
+  Mercury,
+  /** a bounce off rubber (strength: impact speed / 10; extra: rubber toy index) */
+  Boing,
+  /** thick paint splatting (strength); extra: the colour index picked (a pick: extra >= 10) */
+  PaintSplat,
+  /** the spring net twanging (strength: stretch) */
+  Twang,
+  /** a planet's apparatus reset (refill) */
+  Refill,
   Count,
 }
 

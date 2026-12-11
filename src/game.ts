@@ -27,6 +27,10 @@ import { Wind, WIND_STRIDE } from './physics/gravity';
 import { BodyKind } from './physics/physics';
 import { Bubble } from './bubble';
 import { Gum } from './gum';
+import { Lab } from './lab';
+import { Atelier } from './atelier';
+import { Peak } from './peak';
+import { MATERIALS } from './level/labLevel';
 import { SoundDirector } from './audio/director';
 import { Sfx, sfx } from './audio/events';
 import { Surface } from './physics/materials';
@@ -59,6 +63,10 @@ export class Game {
   readonly weather: Weather;
   readonly bubble: Bubble;
   readonly gum: Gum;
+  /** the materials showcase: the alchemist's lab, the toy atelier, the frost peak */
+  readonly lab: Lab;
+  readonly atelier: Atelier;
+  readonly peak: Peak;
   readonly sound: SoundDirector;
   readonly ripples = new Ripples();
   readonly witchAnim = new WitchAnimator();
@@ -128,6 +136,7 @@ export class Game {
       gum: sys('gum', GM.x, GM.y, 14, (B.gumPuddle * 2 + B.gumBlobs * 70) * scale * 1.4 + bursts, {
         viscousStrength: 0.4, gumStrength: 0.25, gumBreakStretch: 2.5, gumPlasticity: 2, adhesionStrength: 230,
       }),
+      ...this.materialSystems(sys, scale, bursts),
     };
     this.systemList = Object.values(this.systems);
     // splash sounds from particles hitting bodies (not the waterfall: its bed covers the plunge pool)
@@ -144,6 +153,9 @@ export class Game {
       Math.round(LEVEL.budget.leaves * Math.min(1.2, 0.5 + scale * 0.5)));
     this.bubble = new Bubble(this.physics, this.systems.bubble, this.level.bubble, this.witch, this.sparkles);
     this.gum = new Gum(this.physics, this.systems.gum, this.level.gum);
+    this.lab = new Lab(this.physics, this.systems.lab, this.systems.mercury, this.level.lab, this.witch, this.sparkles, this.smoke);
+    this.atelier = new Atelier(this.physics, this.systems.atelier, this.level.atelier, this.witch, this.sparkles);
+    this.peak = new Peak(this.physics, this.systems.peak, this.level.peak, this.witch, this.sparkles);
     this.witch.upx = Math.cos(LEVEL.spawn.angle);
     this.witch.upy = Math.sin(LEVEL.spawn.angle);
     this.camera.angleOmega *= settings.camTurn;
@@ -160,6 +172,9 @@ export class Game {
     this.input = new Input(canvas);
     this.renderer = new Renderer(canvas, this.level, this.physics, this.systemList, images, FLUID_SCALE[settings.quality], settings.maxDpr);
     this.renderer.showDebug = settings.debug;
+    this.renderer.labRegion.set([MATERIALS.lab.x, MATERIALS.lab.y, 16]);
+    this.renderer.atelierRegion.set([MATERIALS.atelier.x, MATERIALS.atelier.y, 15]);
+    this.renderer.peakRegion.set([MATERIALS.peak.x, MATERIALS.peak.y, 17]);
     this.renderer.extraComposites = settings.gpuLoad;
     this.gate = new GpuGate(this.renderer.gl, settings.gpuGuard, settings.gpuSync);
     this.renderer.gate = this.gate;
@@ -198,6 +213,31 @@ export class Game {
     this.loop.start();
   }
 
+  /** the materials showcase's particle systems (src/lab.ts, atelier.ts, peak.ts; budgets in labLevel.ts) */
+  private materialSystems(sys: (name: RegionName, cx: number, cy: number, regionRadius: number, maxCount: number, extra?: Partial<SystemOptions>) => Particles,
+    scale: number, bursts: number): Record<'lab' | 'mercury' | 'atelier' | 'peak', Particles> {
+    const B = MATERIALS.budget, L = MATERIALS.lab, A = MATERIALS.atelier, K = MATERIALS.peak;
+    return {
+      // gold (thick, cohesive), the quench basin's water and its steam, the bog and its methane
+      lab: sys('lab', L.x, L.y, 16, (B.gold + B.quench + B.bog + B.methane * 1.5 + 260) * scale + bursts, {
+        destroyByAge: true, viscousStrength: 0.9, surfaceTension: 0.3,
+      }),
+      // mercury: very strong surface tension (it beads), heavy; with water and oil in the density column
+      mercury: sys('mercury', L.x, L.y, 16, (B.columnMercury + B.columnWater + B.columnOil + B.dish) * scale * 1.2 + bursts, {
+        destroyByAge: true, surfaceTension: 0.9, viscousStrength: 0.5, density: 3,
+      }),
+      // thick paint (sticky, mixing), rubber toys (elastic), the spring net
+      atelier: sys('atelier', A.x, A.y, 15, (B.paintVat * 3 + 640) * scale + 500 + bursts, {
+        destroyByAge: true, viscousStrength: 0.5, elasticStrength: 0.7, springStrength: 0.5, adhesionStrength: 25,
+        colorMixingStrength: 0.12,
+      }),
+      // gravel and snow: powder, larger grains
+      peak: sys('peak', K.x, K.y, 17, (B.gravel + B.snow + B.snowfall) * scale + 400 + bursts, {
+        radius: 0.075, destroyByAge: true, powderStrength: 0.5,
+      }),
+    };
+  }
+
   private nearLever(): boolean {
     const lv = this.level.dam.lever;
     const dx = this.witch.x - lv[0], dy = this.witch.y - lv[1];
@@ -211,6 +251,7 @@ export class Game {
     if (b.moored && b.nearPost()) text = 'E / ✋ untie the boat';
     else if (this.nearLever()) text = 'E / ✋ dam lever';
     else if (b.aboard > 0.25) text = '◀ ▶ sail · jump to get off';
+    else text = this.lab.prompt() || this.atelier.prompt();
     this.hud.setPrompt(text);
   }
 
@@ -291,7 +332,7 @@ export class Game {
     this.conjureStream();
     if (input.useQueued) {
       input.useQueued = false;
-      if (!this.boat.use() && this.nearLever()) this.toggleDam();
+      if (!this.boat.use() && !this.lab.use() && !this.atelier.use() && this.nearLever()) this.toggleDam();
     }
     if (input.resetQueued) {
       input.resetQueued = false;
@@ -314,6 +355,9 @@ export class Game {
     // the trampoline (may take a jump press as a pump) before she moves
     this.bubble.step(ci);
     this.gum.step();
+    this.lab.step();
+    this.atelier.step(ci);
+    this.peak.step();
     this.witch.update(ci);
     if (this.witch.poundLanded) this.poundImpact();
     this.landing();
@@ -835,6 +879,7 @@ export class Game {
       b.centred();
     }
     this.weather.renderClouds(b);
+    this.peak.render(b);
     this.weather.render(b, this.renderer.atlas);
     this.volcano.render(b, this.renderer.atlas);
     this.witchAnim.draw(b, this.renderer.atlas, this.witch, this.mouseWorld, casting);
@@ -886,6 +931,8 @@ export class Game {
     // gum strands over the fluid pass, then the soap bubbles
     this.gum.render(b);
     this.bubble.render(b);
+    this.lab.renderGas(b);
+    this.atelier.render(b);
     if (this.renderer.showDebug) this.drawFields(b);
     this.sparkles.draw(b, this.renderer.timeRef);
     if (this.input.mouseInside) {
@@ -904,6 +951,7 @@ export class Game {
   private drawFields(b: SpriteBatch): void {
     this.bubble.drawDebug(b);
     this.gum.drawDebug(b);
+    this.peak.drawDebug(b);
     // the mud wallow's brim
     const wi = this.level.weather, wp = wi.planet;
     for (let i = 0; i <= 16; i++) {
