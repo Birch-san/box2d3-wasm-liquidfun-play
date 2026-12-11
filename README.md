@@ -118,7 +118,8 @@ soundtrack synthesised in an AudioWorklet.
 - **The materials showcase**: three planets in the far west (springboard from the seasons planet's west
   side), ten more materials, each its own particle recipe (see *Materials showcase* below):
   - **The alchemist's lab** ⚗️: a crucible on a burner pours **liquid gold** into a quench basin, where it
-    freezes into gold nuggets and the water flashes into **steam** that rises into a frosted glass dome,
+    freezes into gold nuggets (hot gold poured onto the heap melts it back into a molten pool) and the
+    water flashes into **steam** that rises into a frosted glass dome,
     condenses and drips back (a water cycle); a bog bubbles **methane** that a torch (lit with the wand)
     or the burner sets alight, the fire running through the cloud; a dish of **mercury** that beads,
     merges and splits, with steel bolts floating on it, and a density column of mercury, water and

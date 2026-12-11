@@ -7,7 +7,10 @@
 //   contacts, the lava -> obsidian pattern of volcano.ts) it freezes into a nugget (b2_powderParticle,
 //   drawn as crisp gold grains, with a lifetime) and the water turns into steam. Gold that lands
 //   anywhere else cools in the air: its heat is kept in its colour's blue byte (no extra buffer), which
-//   a slice of the gold loses every step; cold gold becomes nuggets too.
+//   a slice of the gold loses every step; cold gold becomes nuggets too. Hot gold that touches a nugget
+//   melts it back into liquid (the heat shared between them), so a pour onto the heap pools on it and
+//   runs before it sets. The crucible always pours when tipped: past the gold budget, the heap's oldest
+//   grains are taken away to make room (they would expire anyway).
 // - Steam: water flagged as steam (b2_waterParticle, 0.55x gravity upwards, air drag, a lifetime) rises
 //   into the cold glass dome over the basin; where it reaches the glass it condenses back into a water
 //   drop that falls into the basin: a water cycle. A cold tap keeps the basin's level.
@@ -37,6 +40,8 @@ export class Lab {
   molten = 0;
   nuggets = 0;
   basinWater = 0;
+  /** all the lab's water (basin, bog, spills): the tap never adds more than the lab started with */
+  totalWater = 0;
   steam = 0;
   methane = 0;
   flames = 0;
@@ -165,7 +170,7 @@ export class Lab {
     this.pourTimer -= dt;
     if (this.pouring > 0) {
       this.pouring -= dt;
-      info.crucible.rate = this.molten + this.nuggets < info.goldTarget ? 55 : 0;
+      info.crucible.rate = this.molten < info.goldTarget * 0.6 ? 55 : 0;
     } else {
       info.crucible.rate = 0;
       if (this.pourTimer <= 0) {
@@ -174,7 +179,9 @@ export class Lab {
       }
     }
     // the basin's cold tap
-    info.tap.rate = this.basinWater < info.waterTarget * 0.9 ? 22 : 0;
+    // (gold heaped in the basin pushes water over its rim: counting the spills too, the tap stops then)
+    const waterCap = (info.waterTarget + info.fills.bog.length / 2) * 1.02;
+    info.tap.rate = this.basinWater < info.waterTarget * 0.9 && this.totalWater < waterCap ? 22 : 0;
     // the bog: a few methane bubbles from its floor every now and then
     this.bubbleTimer -= dt;
     if (this.bubbleTimer <= 0) {
@@ -249,8 +256,9 @@ export class Lab {
     const n = sys.count, colors = sys.colors, pos = sys.positions;
     const flags = sys.flags;
     // ---------------------------------------------------------------- a pass over the particles
-    let molten = 0, nuggets = 0, basin = 0, steam = 0, methane = 0, flames = 0, goldNear = 0, condense = 6, ignite = 0;
+    let molten = 0, nuggets = 0, basin = 0, water = 0, steam = 0, methane = 0, flames = 0, goldNear = 0, condense = 6, ignite = 0;
     let fn = 0, pops = 0, popX = 0, popY = 0;
+    let recycle = this.pouring > 0 && this.molten + this.nuggets > info.goldTarget ? 3 : 0;
     const bc = Math.cos(info.basinAngle), bs = Math.sin(info.basinAngle), bCos = Math.cos(info.basinHalf * 1.2), bTop = info.waterLevel + 0.6;
     const gc = Math.cos(info.bogAngle), gs = Math.sin(info.bogAngle), gCos = Math.cos(info.bogHalf * 1.1);
     const dx0 = info.domeX, dy0 = info.domeY, dr = info.domeR;
@@ -270,18 +278,33 @@ export class Lab {
         // cooling in the air: the heat is the colour's blue byte
         if (i >= this.scan && i < end) {
           const heat = u8[co + 2];
-          if (heat > 14) u8[co + 2] = heat - 3;
+          if (heat > 14) u8[co + 2] = heat - 1;
           else this.freeze(i, co);
         }
         continue;
       }
       if (mat === MAT_NUGGET) {
+        // a grain already on its way out (blue byte 0) no longer counts
+        if (u8[co + 2] === 0) continue;
         nuggets++;
+        // past the budget while pouring: make room, a few of the heap's grains at a time
+        if (recycle > 0) {
+          recycle--;
+          u8[co + 2] = 0;
+          b2.b2ParticleSystem_SetParticleLifetime(sys.systemId, i, 0.2 + (i & 3) * 0.1);
+        }
         continue;
       }
       if (mat === MAT_WATER) {
         const px = x - P.cx, py = y - P.cy, d = Math.sqrt(px * px + py * py);
-        if (d < bTop && px * bc + py * bs > bCos * d) basin++;
+        water++;
+        const inBasin = px * bc + py * bs > bCos * d;
+        if (d < bTop && inBasin) basin++;
+        // spilt over the rim (outside the basin and the bog): it soaks away, and the tap makes it up
+        else if (!inBasin && u8[co + 2] !== 254 && px * gc + py * gs <= gCos * d) {
+          u8[co + 2] = 254;
+          b2.b2ParticleSystem_SetParticleLifetime(sys.systemId, i, 2 + (i & 3) * 0.25);
+        }
         // water on the lit torch puts it out
         if (torch) {
           const ex = x - tx, ey = y - ty;
@@ -371,7 +394,7 @@ export class Lab {
     const contacts = i32[o + S.contacts] >> 2;
     const count = i32[o + S.contactCount];
     const W = b2.B2_PARTICLE_CONTACT_WORDS;
-    let budget = 8, qx = 0, qy = 0, quench = 0;
+    let budget = 8, qx = 0, qy = 0, quench = 0, melt = 0;
     if (molten > 0) {
       for (let c = 0; c < count && budget > 0; c++) {
         const k = contacts + c * W;
@@ -395,6 +418,21 @@ export class Lab {
           quench++;
           qx = f32[pos + 2 * gold];
           qy = f32[pos + 2 * gold + 1];
+        } else if (mo === MAT_NUGGET && melt < 12) {
+          // hot gold melts the grain it touches: the two share the heat
+          const go = colors + (gold << 2), no = colors + (other << 2);
+          const heat = u8[go + 2];
+          if (heat >= 40 && u8[no + 2] !== 0) {
+            melt++;
+            const shared = heat - 8;
+            u8[go + 2] = shared;
+            u8[no] = info.goldColor[0];
+            u8[no + 1] = info.goldColor[1];
+            u8[no + 2] = shared - 6;
+            u8[no + 3] = MAT_GOLD;
+            b2.b2ParticleSystem_SetParticleFlags(sys.systemId, other, flags.b2_viscousParticle | flags.b2_tensileParticle);
+            b2.b2ParticleSystem_SetParticleLifetime(sys.systemId, other, 0);
+          }
         } else if (mo === MAT_METHANE && ignite < 30) {
           this.light(other, colors + (other << 2));
           ignite++;
@@ -439,6 +477,7 @@ export class Lab {
     this.molten = molten;
     this.nuggets = nuggets;
     this.basinWater = basin;
+    this.totalWater = water;
     this.steam = steam;
     this.methane = methane;
     this.flames = flames;
