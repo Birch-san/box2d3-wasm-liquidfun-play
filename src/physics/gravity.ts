@@ -349,8 +349,8 @@ export class GravityField {
       gx -= x * g;
       gy -= y * g;
     }
-    const zones = this.zones;
-    if (zones.count > 0) {
+    const zones = this.zones, zb = zones.box;
+    if (zones.count > 0 && x > zb[0] && x < zb[2] && y > zb[1] && y < zb[3]) {
       const io = zones.io;
       io[0] = x;
       io[1] = y;
@@ -505,6 +505,7 @@ export class GravityField {
     const px0 = this.probe[0], py0 = this.probe[1], pr2 = this.probe[2];
     let pc = 0, pvx = 0, pvy = 0, mc = 0, fc = 0, gc = 0;
     const zones = this.zones, zio = zones.io, nZones = zones.count;
+    const zb0 = zones.box[0], zb1 = zones.box[1], zb2 = zones.box[2], zb3 = zones.box[3];
     const bath = this.bath;
     const bathOn = bath[6] > 0, bcx = bath[0], bcy = bath[1], bLevel2 = bath[2] * bath[2], bCos = bath[3],
       bdx = bath[4], bdy = bath[5];
@@ -620,7 +621,7 @@ export class GravityField {
         gx -= x * g;
         gy -= y * g;
       }
-      if (nZones > 0) {
+      if (nZones > 0 && x > zb0 && x < zb2 && y > zb1 && y < zb3) {
         zio[0] = x;
         zio[1] = y;
         zio[2] = gx;

@@ -46,9 +46,16 @@ export class GravityZones {
   count = 0;
   /** apply(): in x, y, gx, gy; out gx, gy (and [4]: the weight of the zone that applied, 0 if none) */
   readonly io = new Float64Array(5);
+  /** the bounding box of every zone (min x, min y, max x, max y): the particle pass tests it inline */
+  readonly box = new Float64Array([Infinity, Infinity, -Infinity, -Infinity]);
 
   private begin(kind: ZoneKind, bx: number, by: number, br: number, g0: number): number {
     if (this.count >= MAX_ZONES) throw new Error('too many gravity zones');
+    const b = this.box;
+    b[0] = Math.min(b[0], bx - br);
+    b[1] = Math.min(b[1], by - br);
+    b[2] = Math.max(b[2], bx + br);
+    b[3] = Math.max(b[3], by + br);
     const o = this.count * STRIDE;
     const d = this.data;
     d[o + KIND] = kind;
