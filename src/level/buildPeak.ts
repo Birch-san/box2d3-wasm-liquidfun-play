@@ -8,7 +8,7 @@ import { MAT_GRAVEL, MAT_SNOW, MAT_SNOWFLAKE, Surface } from '../physics/materia
 import { wrapAngle, TAU, rng } from '../math';
 import type { PlanetInfo } from './build';
 import { surfaceTable } from './buildWorlds';
-import { bump, type Pt } from './geometry';
+import type { Pt } from './geometry';
 import { bandFill, basin, inset, planetGround, polar, type MaterialsContext } from './materialsKit';
 
 export interface PeakInfo {
@@ -122,7 +122,6 @@ export function buildPeak(ctx: MaterialsContext): PeakInfo {
       r: SNOW_COLOR[0], g: SNOW_COLOR[1], b: SNOW_COLOR[2], material: MAT_SNOWFLAKE, flags: sys.flags.b2_powderParticle, enabled: true,
     }));
   }
-  void bump;
 
   return {
     planet, table: surfaceTable(surface), snowfall, clouds, cloudR, screeFrom: K.scree.from, screeTo: K.scree.to,

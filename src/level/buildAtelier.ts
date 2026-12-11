@@ -2,14 +2,14 @@
 // - three vats of thick paint (red, yellow, blue: colour mixing, viscous, a little sticky) and a tilted
 //   splat canvas on an easel beside them; the wand's water spell sprays the selected colour here;
 // - the rubber pen: bouncy balls and blocks (elastic solid groups) between two low walls;
-// - the spring net (b2_springParticle: spring pairs, anchored by wall particles) above an elastic strip
-//   (b2_elasticParticle: triads that restore the shape), side by side between two posts.
+// - the spring hammock (b2_springParticle: spring pairs, anchored by wall particles) beside an elastic
+//   bridge of the same span (b2_elasticParticle: triads that restore the shape), each between two posts.
 // Called from buildLevel; allocation is fine here.
 import { MATERIALS } from './labLevel';
 import type { Particles } from '../physics/particles';
 import type { Box2D } from '../physics/box2d';
 import type { b2ParticleGroupId } from 'liquidfun3-wasm';
-import { hex, mix, shade } from '../render/mesh';
+import { hex, shade } from '../render/mesh';
 import { MAT_PAINT_THICK, MAT_RUBBER, MAT_SPRING, Surface } from '../physics/materials';
 import { wrapAngle, TAU } from '../math';
 import type { PlanetInfo } from './build';
@@ -230,7 +230,6 @@ export function buildAtelier(ctx: MaterialsContext): AtelierInfo {
     frontMesh.circle(...fS.at(0.2, 0.83), 0.14, hex(0x5ad15a), 14, hex(0x3a8a3a));
     frontMesh.line(...fS.at(0, 0.62), ...fS.at(0, 1.03), 0.02, hex(0x9a6436));
   }
-  void mix;
 
   return {
     planet, table: surfaceTable(surface), vats, vatColors: PAINT_COLORS, vatTarget: vatFills[0].length / 2, spouts,

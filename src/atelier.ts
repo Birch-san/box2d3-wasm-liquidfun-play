@@ -1,4 +1,4 @@
-// The toy atelier's behaviour: thick paint, rubber toys and the spring hammock under an elastic arch.
+// The toy atelier's behaviour: thick paint, rubber toys, and a spring hammock beside an elastic bridge.
 //
 // - Paint: b2_viscousParticle | b2_colorMixingParticle | b2_adhesiveParticle (thick, mixing where colours
 //   meet, a little sticky: it clings to the canvas, the pen walls and her boots and creeps off them).
@@ -12,8 +12,9 @@
 //   stops short.
 // - The spring hammock: b2_springParticle pairs (only between neighbours closer than a particle
 //   diameter: a square lattice without diagonals, so it shears and hangs like a net) anchored by wall
-//   particles at its ends, under an elastic arch (b2_elasticParticle triads, which keep the arch's
-//   shape). The spring pairs are drawn as copper wires; a plucked hammock twangs.
+//   particles at its ends, beside an elastic bridge of the same span (b2_elasticParticle triads, which
+//   keep its shape: it stays straight). The spring pairs are drawn as copper wires; a plucked hammock
+//   twangs.
 import type { b2ParticleGroupId } from 'liquidfun3-wasm';
 import type { Physics } from './physics/physics';
 import type { Particles } from './physics/particles';
