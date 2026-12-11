@@ -54,6 +54,11 @@ export class Hud {
 
     addEventListener('keydown', (e) => { if (e.key === 'Escape') this.closeDialog(); });
     const bar = el('div', 'hud bar', root);
+    // panels open below the bar, whose height depends on how many rows it wraps to (and which context
+    // buttons are showing): publish it as --bar-h (only on change, so nothing per frame)
+    new ResizeObserver(() => {
+      document.documentElement.style.setProperty('--bar-h', `${Math.ceil(bar.getBoundingClientRect().bottom)}px`);
+    }).observe(bar);
     // the speaker: sound on / off (a tap also starts the sound on iOS: it is a user gesture)
     this.speaker = el('button', 'speaker', bar, s.muted ? '🔇' : '🔊');
     this.speaker.title = 'Sound on / off (M)';
@@ -92,7 +97,7 @@ export class Hud {
     // Box2D's profile (12 clock reads per step: garbage) only while the stats are shown
     game.physics.setProfiling(this.statsVisible);
 
-    this.settingsPanel = el('div', 'hud settings', root);
+    this.settingsPanel = el('div', 'hud settings scrollable', root);
     const row = (label: string, input: HTMLElement) => {
       const r = el('label', '', this.settingsPanel);
       el('span', '', r, label);
@@ -263,7 +268,7 @@ export class Hud {
   /** quick travel: every planet as a big button in a closeable dialog */
   private travelDialog(): void {
     this.closeDialog();
-    const d = el('div', 'hud dialog travel', document.body);
+    const d = el('div', 'hud dialog travel scrollable', document.body);
     this.dialog = d;
     const close = el('button', 'close', d, '✕');
     close.title = 'Close';

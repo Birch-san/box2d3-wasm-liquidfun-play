@@ -14,7 +14,10 @@ html, body {
 *, *::before, *::after {
   touch-action: none;
 }
-.scrollable {
+/* scrollable panels: vertical panning must be allowed on everything inside them too (touch-action is
+   not inherited, and the rule above sets none on every element) */
+.scrollable,
+.scrollable * {
   touch-action: pan-y;
 }
 #game {
@@ -69,9 +72,18 @@ html, body {
 .hud button:hover {
   background: #2e2860;
 }
+/* the top bar: 50% bigger than the HUD's base buttons (easier to hit on a phone) */
+.hud.bar {
+  gap: 6px;
+}
+.hud.bar button {
+  font-size: 18px;
+  padding: 5px 12px;
+  border-radius: 9px;
+}
 .hud.stats {
   right: 10px;
-  top: 44px;
+  top: calc(var(--bar-h, 48px) + 8px);
   margin: 0;
   padding: 8px 10px;
   background: #0b0a1acc;
@@ -93,7 +105,12 @@ html, body {
 }
 .hud.settings {
   right: 10px;
-  top: 44px;
+  top: calc(var(--bar-h, 48px) + 8px);
+  /* above the touch controls; scrolls when the screen is short (a landscape phone) */
+  z-index: 4;
+  max-height: calc(100dvh - var(--bar-h, 48px) - 16px);
+  overflow-y: auto;
+  box-sizing: border-box;
   display: none;
   flex-direction: column;
   gap: 6px;
@@ -178,10 +195,14 @@ html, body {
     --tmb: max(48px, env(safe-area-inset-bottom));
   }
 }
-/* the key bindings are for keyboards: hide them on touch-only devices */
+/* the key bindings are for keyboards: hide them on touch-only devices, and let the top bar use the
+   width they leave free (fewer rows on a landscape phone) */
 @media (hover: none) and (pointer: coarse) {
   .hud.hint {
     display: none;
+  }
+  .hud.bar {
+    max-width: calc(100vw - 20px);
   }
 }
 .hud.touch {
