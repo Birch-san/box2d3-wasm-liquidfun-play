@@ -89,6 +89,14 @@ export class Renderer {
   gate: GpuGate | null = null;
   /** debug (?gpuload=N): draw the composite this many extra times, an artificially slow GPU */
   extraComposites = 0;
+  /**
+   * the materials showcase's regions (x, y, radius): molten matter there is gold, opaque matter oil (lab)
+   * or paint (atelier), soft bodies mercury (lab) or rubber (atelier); radius -1: none
+   */
+  readonly labRegion = new Float32Array([0, 0, -1]);
+  readonly atelierRegion = new Float32Array([0, 0, -1]);
+  /** the frost peak: opaque matter there is snow */
+  readonly peakRegion = new Float32Array([0, 0, -1]);
   /** profiling aid: bit 1 background, 2 sprites+meshes, 4 sand, 8 ocean, 16 splat, 32 blur, 64 composite, 128 overlays */
   skip = 0;
 
@@ -442,6 +450,9 @@ export class Renderer {
     sb.setTexture(this.atlasTexture);
     drawWorldSprites(sb);
     sb.flush();
+    // falling snowflakes and snowballs: soft puffs (the materials showcase's frost peak; settled snow is
+    // opaque matter in the fluid pass, over her boots, so she sinks into it)
+    if (!(this.skip & 4)) this.drawParticles(this.sand, 232, 235, 1.9);
 
     gl.useProgram(this.mesh.program);
     this.frontMesh.draw(gl);
@@ -489,6 +500,8 @@ export class Renderer {
       gl.bindFramebuffer(gl.FRAMEBUFFER, jelly.fbo);
       gl.clear(gl.COLOR_BUFFER_BIT);
       this.drawParticles(this.splat, 200, 207, 2.5);
+      // the materials showcase's mercury 208 and rubber 209: bigger splats, smoother surfaces
+      this.drawParticles(this.splat, 208, 209, 3.3);
     } else {
       gl.bindFramebuffer(gl.FRAMEBUFFER, jelly.fbo);
       gl.clear(gl.COLOR_BUFFER_BIT);
@@ -554,6 +567,9 @@ export class Renderer {
     gl.uniform1fv(cu['u_scale'], this.f1);
     this.f1[0] = 0.012;
     gl.uniform1fv(cu['u_refract'], this.f1);
+    gl.uniform3fv(cu['u_lab'], this.labRegion);
+    gl.uniform3fv(cu['u_atelier'], this.atelierRegion);
+    gl.uniform3fv(cu['u_peak'], this.peakRegion);
     this.gate?.begin();
     if (!(this.skip & 64)) gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (this.extraComposites > 0) {
